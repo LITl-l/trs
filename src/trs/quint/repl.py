@@ -1,0 +1,37 @@
+"""Evaluate Quint expressions with one REPL process per batch."""
+
+import subprocess
+from pathlib import Path
+
+from trs.errors import QuintError
+
+_SENTINEL = '"<<trs:{}>>"'
+_ERROR_MARKERS = ("static analysis error", "runtime error", "Error [QNT")
+
+
+def evaluate(spec: Path, module: str, exprs: list[str], quint: str = "quint", timeout: float = 300) -> list[str]:
+    # A sentinel string after each expression delimits multi-line results.
+    script = "".join(f"{expr}\n{_SENTINEL.format(n)}\n" for n, expr in enumerate(exprs))
+    proc = subprocess.run(
+        # The Rust REPL backend dies on piped stdin (quint 0.33.1); the TypeScript one does not.
+        [quint, "-q", "--backend", "typescript", "-r", f"{spec}::{module}"],
+        input=script, capture_output=True, text=True, timeout=timeout,
+    )
+    results: list[str] = []
+    buf: list[str] = []
+    for line in proc.stdout.splitlines():
+        if len(results) < len(exprs) and line == _SENTINEL.format(len(results)):
+            text = "\n".join(buf).strip()
+            expr = exprs[len(results)]
+            if not text or any(m in text for m in _ERROR_MARKERS):
+                raise QuintError(f"quint could not evaluate {expr!r}: {text or proc.stderr.strip()}")
+            results.append(text)
+            buf = []
+        else:
+            buf.append(line)
+    if len(results) != len(exprs):
+        raise QuintError(
+            f"quint REPL stopped after {len(results)}/{len(exprs)} expressions "
+            f"(exit {proc.returncode}): {proc.stderr.strip() or proc.stdout[-500:]}"
+        )
+    return results
