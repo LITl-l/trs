@@ -1,9 +1,12 @@
 """Design findings for a Quint spec (ADR 0002 / 0003)."""
 
+import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from trs.cube import compress
+from trs.errors import QuintError
 from trs.quint.ir import Module, docs
 from trs.quint.repl import evaluate
 from trs.quint.values import QSet, parse, render
@@ -66,4 +69,33 @@ def static_findings(spec: Path, mod: Module, quint: str = "quint") -> list[Findi
         if parse(text) is not True:
             rule_id = tags[name]["rule"][0].split()[0]
             found.append(Finding("rule", name, f"{rule_id} does not hold"))
+    return found
+
+
+def run_verify(spec: Path, main: str, invariant: str, max_steps: int, quint: str = "quint") -> str:
+    # Apalache writes _apalache-out/ into cwd, so run it in a throwaway directory.
+    with tempfile.TemporaryDirectory() as tmp:
+        proc = subprocess.run(
+            [quint, "verify", str(spec.resolve()), "--main", main,
+             "--max-steps", str(max_steps), "--invariant", invariant],
+            capture_output=True, text=True, cwd=tmp,
+        )
+    out = proc.stdout + proc.stderr
+    if proc.returncode == 0 and "[ok]" in out:
+        return "holds"
+    if "[violation]" in out:
+        return "violated"
+    raise QuintError(f"quint verify failed for {invariant!r} (exit {proc.returncode}):\n{out[-2000:]}")
+
+
+def dynamic_findings(spec: Path, mod: Module, max_steps: int = 10, quint: str = "quint") -> list[Finding]:
+    names = [d["name"] for d in mod.decls if d.get("kind") == "def"]
+    found = []
+    # Sequential on purpose: Apalache's server binds a fixed port.
+    for name in (n for n in names if n.startswith("Inv_")):
+        if run_verify(spec, mod.name, name, max_steps, quint) != "holds":
+            found.append(Finding("invariant", name, f"violated within {max_steps} steps"))
+    for name in (n for n in names if n.startswith("Witness_")):
+        if run_verify(spec, mod.name, f"not({name})", max_steps, quint) != "violated":
+            found.append(Finding("witness", name, f"not reachable within {max_steps} steps"))
     return found
