@@ -118,6 +118,13 @@ Linux では、アダプタを bubblewrap の中で起動する (`sandbox: bubbl
 
 例: [`tests/adapters/settings.py`](tests/adapters/settings.py)
 
+## CI
+
+[`examples/ci/github-actions.yml`](examples/ci/github-actions.yml) を `.github/workflows/` に置き、`SPEC`、`ADAPTER`、`IMPL` を書き換える。
+
+- 毎回の PR: `trs check` と `trs conform` (サンドボックスと決定性の確認は既定で有効)。不一致があれば、縮めた反例を artifact として保存する。
+- 手動実行 (`workflow_dispatch`) のときだけ、universalmutator で実装を変異させ、変異体ごとに `trs conform` を走らせる。変異体が残れば、照合が弱いところがある。universalmutator は trs の flake にある (`nix shell github:LITl-l/trs#universalmutator`)。
+
 ## 開発
 
 ```sh
@@ -125,3 +132,5 @@ nix develop -c pytest -q   # 全テスト (quint が要るものを含む)
 ```
 
 Nix のビルドは `-m "not quint"` のテストだけを走らせる。
+
+`.github/workflows/ci.yml` は、PR ごとに `nix flake check`、全テスト、サンドボックス下の `conform` を走らせる。`mutation.yml` は、参照実装の変異を週 1 回走らせる。

@@ -1,0 +1,25 @@
+name: Mutation
+
+# Slow (one conform run per mutant), so it runs weekly and on demand, not per PR.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1"
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: cachix/install-nix-action@v32.1.0
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Mutate the reference implementation and conform each mutant
+        run: |
+          mkdir -p mutants
+          nix develop .#mutation -c mutate tests/adapters/settings.py --mutantDir mutants
+          nix develop .#mutation -c analyze_mutants tests/adapters/settings.py \
+            "trs conform tests/fixtures/Settings.qnt --adapter 'python3 tests/adapters/settings.py' --seed 1" \
+            --mutantDir mutants --timeout 300
+      - name: Surviving mutants
+        if: always()
+        run: cat notkilled.txt || true
