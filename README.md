@@ -30,3 +30,29 @@ trs は Quint のモジュールを、次の名前で読む。
 | docstring `@coverage all` (因子の型) | 網羅のためだけに置く因子。`trs matrix` の警告を止める |
 
 例: [`tests/fixtures/Settings.qnt`](tests/fixtures/Settings.qnt)
+
+どのモジュールにも `init` と `step` が要る (無いと `quint compile` が QNT404 で失敗する)。決定表だけの仕様には、中身のない定義を置く。
+
+```quint
+action init = all { x' = 0 }
+action step = all { x' = x }
+```
+
+`acId` は `str` を返す。`@rule` の docstring は規則 ID から始める (`/// @rule R-01 ...`)。
+
+## オプション
+
+| オプション | 対象 | 意味 |
+|---|---|---|
+| `--main NAME` | `check` / `matrix` | 読むモジュール。既定はファイル名の stem。仕様内に存在する名前でなければならない (無ければ終了コード 2) |
+| `--max-steps N` | `check` | `Inv_*` と `Witness_*` は N ステップまでしか検査しない (既定 10)。それより深い違反や到達は見えない |
+| `--no-verify` | `check` | Apalache を使う検査 (`Inv_*` / `Witness_*`) を飛ばす |
+| `--max-refs N` | `matrix` | 1 行に出す参照の上限 (既定 4) |
+
+## 開発
+
+```sh
+nix develop -c pytest -q   # 全テスト (quint が要るものを含む)
+```
+
+Nix のビルドは `-m "not quint"` のテストだけを走らせる。
