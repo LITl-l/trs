@@ -27,7 +27,7 @@ def stateless_findings(spec: Path, mod: Module, adapter: Adapter, quint: str = "
     found = []
     for inp, expected in sorted(((to_json(i), to_json(r)) for i, r in pairs.items), key=lambda p: canonical(p[0])):
         observed = adapter.case(inp)
-        if observed != expected:
+        if canonical(expected) != canonical(observed):  # not ==: Python has 0 == False
             found.append(Finding("mismatch", f"case {canonical(inp)}",
                                  f"oracle {canonical(expected)} != observed {canonical(observed)}"))
     return found
@@ -53,7 +53,7 @@ def _compare(spec: Path, mod: Module, adapter: Adapter, steps: list[Step], quint
         return None, run, []
     observed = _observe(adapter, steps)
     for k, (model, obs) in enumerate(zip(run.states, observed)):
-        if to_json(model) != obs:
+        if canonical(to_json(model)) != canonical(obs):
             return k, run, observed
     return None, run, observed
 
@@ -82,7 +82,7 @@ def check_trace(spec: Path, mod: Module, adapter: Adapter, name: str, steps: lis
     k, run, _ = _compare(spec, mod, adapter, steps, quint)
     if k is None:
         if run.invalid_at is not None:
-            raise QuintError(f"{name}: the model rejects step {run.invalid_at + 1} of its own trace")
+            raise QuintError(f"{name}: the model rejects step {run.invalid_at + 1} of this trace")
         return None
     original, steps = len(steps), steps[: k + 1]
     changed = True
@@ -95,7 +95,7 @@ def check_trace(spec: Path, mod: Module, adapter: Adapter, name: str, steps: lis
                 steps, changed = candidate[: j + 1], True
                 break
     k, run, observed = _compare(spec, mod, adapter, steps, quint)
-    if k is None:
+    if k is None or k != len(steps) - 1:
         raise AdapterError(f"{name}: the mismatch did not reproduce on replay (is the adapter deterministic?)")
     return Counterexample(name, original, steps, run.states[: k + 1], observed[: k + 1])
 

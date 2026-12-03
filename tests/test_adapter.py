@@ -39,3 +39,8 @@ def test_silent_adapter_times_out():
 def test_missing_command_is_an_adapter_error():
     with pytest.raises(AdapterError, match="cannot start"):
         Adapter(["/nonexistent/trs-adapter"])
+
+
+def test_empty_command_is_an_adapter_error():
+    with pytest.raises(AdapterError, match="empty"):
+        Adapter([])

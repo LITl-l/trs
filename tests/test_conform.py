@@ -53,3 +53,11 @@ def test_lost_draft_shrinks_to_the_double_failure(settings_spec, mod, settings_a
     assert cx.observed[-1]["draft"] == "Empty"
     f = cx.finding()
     assert f.kind == "mismatch" and "step 6 respond" in f.subject and "shrunk from" in f.detail
+
+
+def test_integer_is_not_a_boolean(settings_spec, mod, settings_adapter, tmp_path):
+    traces = generate_traces(settings_spec, "Settings", 30, 12, 7, tmp_path)
+    with Adapter(settings_adapter("int-bools")) as ad:
+        found = stateful_counterexamples(settings_spec, mod, ad, traces)
+    assert found, "saved: 0 must not pass for saved: false"
+    assert "false" in found[0].finding().detail

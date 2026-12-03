@@ -114,3 +114,9 @@ def test_conform_with_unstartable_adapter_exits_two(settings_spec, capsys):
     code = main(["conform", str(settings_spec), "--adapter", "/nonexistent/trs-adapter", "--seed", "1"])
     assert code == 2
     assert "cannot start adapter" in capsys.readouterr().err
+
+
+@pytest.mark.quint
+def test_conform_with_empty_adapter_exits_two(settings_spec, capsys):
+    assert main(["conform", str(settings_spec), "--adapter", "", "--seed", "1"]) == 2
+    assert "empty adapter command" in capsys.readouterr().err

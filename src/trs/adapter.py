@@ -13,6 +13,8 @@ class AdapterError(Exception):
 
 class Adapter:
     def __init__(self, cmd: list[str], timeout: float = 10.0):
+        if not cmd:
+            raise AdapterError("empty adapter command")
         self.cmd, self.timeout = cmd, timeout
         try:
             # Unbuffered bytes: select() on the fd must not miss lines hidden in a Python-side buffer.

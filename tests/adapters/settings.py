@@ -42,7 +42,10 @@ for line in sys.stdin:
                     state["draft"] = "Empty"
             else:
                 state["ui"] = "Denied"
-        reply = {"observation": {k: state[k] for k in OBSERVED}}
+        obs = {k: state[k] for k in OBSERVED}
+        if "int-bools" in BUGS:
+            obs["saved"] = int(obs["saved"])
+        reply = {"observation": obs}
     else:
         reply = {"error": f"unknown message type {kind!r}"}
     print(json.dumps(reply), flush=True)

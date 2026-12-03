@@ -59,5 +59,12 @@ def test_written_trace_loads_back(tmp_path):
     assert load_steps(path) == steps
     doc = json.loads(path.read_text(encoding="utf-8"))
     assert doc["states"][1]["trs::observed"] == {"ui": "Editing"}
+    assert "trs::observed" in doc["vars"]
     assert doc["states"][0]["ui"] == {"tag": "Editing", "value": UNIT}
     assert path.read_text(encoding="utf-8").endswith("\n")
+
+
+def test_malformed_nondet_picks_is_a_value_error():
+    bad = {"states": [{"mbt::actionTaken": "init", "mbt::nondetPicks": {"r": "oops"}}]}
+    with pytest.raises(ValueError, match="ITF state 0: malformed mbt::nondetPicks"):
+        steps_of(bad)
