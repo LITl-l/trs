@@ -17,13 +17,14 @@
           # Only what the build needs: keeps .jj/, result links and plans out of the store.
           src = pkgs.lib.fileset.toSource {
             root = ./.;
-            fileset = pkgs.lib.fileset.unions [ ./pyproject.toml ./src ./tests ];
+            fileset = pkgs.lib.fileset.unions [ ./LICENSE ./pyproject.toml ./src ./tests ];
           };
           build-system = [ pkgs.python3Packages.setuptools ];
           makeWrapperArgs = [ "--prefix" "PATH" ":" (pkgs.lib.makeBinPath ([ pkgs.quint ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.bubblewrap ])) ];
           nativeCheckInputs = [ pkgs.python3Packages.pytestCheckHook ];
           # Integration tests start quint/Apalache; they run in the devShell and CI, not in the sandbox.
           pytestFlags = [ "-m" "not quint" ];
+          meta.license = pkgs.lib.licenses.mit;
         };
         universalmutator = pkgs.python3Packages.buildPythonApplication rec {
           pname = "universalmutator";
