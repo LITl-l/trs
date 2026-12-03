@@ -3,7 +3,7 @@
 TRS (テスト要求仕様) — 人が所有する振る舞い仕様を検査し、実装がその仕様に沿っているかを確かめるツール。
 
 - **設計の検査** (`trs check`, `trs matrix`): 仕様そのものに未定義・重複・空虚な AC・規則違反・不変条件違反・到達しない witness がないか
-- **適合の検査** (予定): 実装が仕様どおりに振る舞うか — 決定事項は [`docs/adr/`](docs/adr/)
+- **適合の検査** (`trs conform`, `trs replay`): 実装が仕様どおりに振る舞うか (下の「実装との照合」) — 決定事項は [`docs/adr/`](docs/adr/)
 
 ## はじめ方
 
@@ -62,8 +62,9 @@ trs replay  spec/Settings.qnt out/mismatch-1.itf.json --adapter "python3 adapter
 - **状態を持つ流れ:** `/// @observe` を付けた `var` があれば、`quint run --mbt` でトレースを生成する。各ステップをアダプタに `step` として送り、ステップごとに観測を比べる。
   - 不一致は、モデルが受け付け、かつ不一致のままのステップ列まで縮める。どの 1 ステップを除いても一致するか、モデルが受け付けなくなる長さで止まる (先頭のステップは残す)。
   - `--record` を付けると、縮めたものを ITF で保存する。`trs replay` で再生できる。保存先ディレクトリの `mismatch-N.itf.json` は上書きされる。
+- **決定性の確認:** アダプタには同じことを 2 回尋ねる。状態を持たない入力は 2 回目を逆の順で送る。トレースは `reset` を挟んで 2 回再生する。観測が違えば `nondeterministic` として報告する (終了コード 1)。そのトレースは縮めない。
 - `seed:` が最初に表示される。`--seed` に渡すと、同じトレースを再現できる。
-- 終了コード: 0 = 一致、1 = 不一致あり、2 = ツール・入力・アダプタのエラー。
+- 終了コード: 0 = 一致、1 = 不一致または非決定性あり、2 = ツール・入力・アダプタのエラー。
 
 | オプション | 意味 |
 |---|---|
@@ -73,6 +74,24 @@ trs replay  spec/Settings.qnt out/mismatch-1.itf.json --adapter "python3 adapter
 | `--max-steps N` | 1 トレースの最大ステップ数 (既定 10) |
 | `--seed N` | トレース生成の seed (既定は乱数) |
 | `--record DIR` | 縮めた不一致の保存先 |
+| `--no-sandbox` | アダプタを bubblewrap なしで起動する (conform / replay) |
+
+### サンドボックス
+
+Linux では、アダプタを bubblewrap の中で起動する (`sandbox: bubblewrap` と表示する)。アダプタからは次のものが見えない。
+
+- 仕様のディレクトリ以下にある `*.qnt` と `*.itf.json` (中身が空に見える)
+- 生成したトレースの一時ディレクトリと `--record` の保存先
+- `trs replay` で再生するトレース
+- trs 自身のプロセス (PID 名前空間を分ける)
+
+ネットワークとその他のファイルは見える。アダプタが自分のコードや、テスト対象のサーバーを使えるようにするためである。これは、実行時に期待値を読むアダプタへの対策である。仕様を見て書いたアダプタが値を埋め込む手口は、実装のミューテーションテストで見つける。
+
+既知の抜け道がある。`.git` や `.jj` の中のオブジェクト、Nix ストアにあるリポジトリの複製、WSL の `/mnt/wslg/distro` のような同じファイルシステムの別のマウントは隠さない。実行時に期待値を読むアダプタを防ぐもので、セキュリティ境界ではない。
+
+- macOS ではサンドボックスなしで実行し、`sandbox: off (bubblewrap is Linux-only)` と表示する。
+- Linux で `bwrap` が見つからなければ、終了コード 2 で止まる。`--no-sandbox` を付けると、サンドボックスなしで実行する。
+- Ubuntu 24.04 以降は、非特権のユーザー名前空間を AppArmor が制限している。bubblewrap を使うには `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` が要る。bubblewrap が名前空間を作れないと、終了コード 2 で止まる。`--no-sandbox` を付けると、サンドボックスなしで実行する。
 
 ### ステップと action の対応
 
@@ -101,6 +120,13 @@ trs replay  spec/Settings.qnt out/mismatch-1.itf.json --adapter "python3 adapter
 
 例: [`tests/adapters/settings.py`](tests/adapters/settings.py)
 
+## CI
+
+[`examples/ci/github-actions.yml`](examples/ci/github-actions.yml) を `.github/workflows/` に置き、`SPEC`、`ADAPTER`、`IMPL` を書き換える。
+
+- 毎回の PR: `trs check` と `trs conform` (サンドボックスと決定性の確認は既定で有効)。不一致があれば、縮めた反例を artifact として保存する。
+- 手動実行 (`workflow_dispatch`) のときだけ、universalmutator で実装を変異させ、変異体ごとに `trs conform` を走らせる。変異体が残れば、照合が弱いところがある。universalmutator は trs の flake にある (`nix shell github:LITl-l/trs#universalmutator`)。
+
 ## 開発
 
 ```sh
@@ -108,3 +134,5 @@ nix develop -c pytest -q   # 全テスト (quint が要るものを含む)
 ```
 
 Nix のビルドは `-m "not quint"` のテストだけを走らせる。
+
+`.github/workflows/ci.yml` は、PR ごとに `nix flake check`、全テスト、サンドボックス下の `conform` を走らせる。`mutation.yml` は、参照実装の変異を週 1 回走らせる。

@@ -1,8 +1,11 @@
+import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+
+from trs.sandbox import usable
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -31,8 +34,22 @@ ADAPTERS = Path(__file__).parent / "adapters"
 
 @pytest.fixture
 def settings_adapter() -> Callable[..., list[str]]:
-    """Command line of the reference adapter, with optional bugs (`drop-draft`, `viewer-saves`)."""
+    """Command line of the reference adapter, with optional bugs (`drop-draft`, `viewer-saves`, `int-bools`, `flaky`, `leaky`)."""
     def _cmd(*bugs: str) -> list[str]:
         return [sys.executable, str(ADAPTERS / "settings.py"), *bugs]
 
     return _cmd
+
+
+BWRAP = shutil.which("bwrap")
+BWRAP_OK = bool(BWRAP and usable(BWRAP))
+needs_bwrap = pytest.mark.skipif(not BWRAP_OK, reason="bubblewrap cannot start here")
+
+
+@pytest.fixture
+def unguarded() -> Callable[[list[str]], list[str]]:
+    """Append `--no-sandbox` to conform/replay argv where bubblewrap cannot start (the Nix build sandbox, CI containers)."""
+    def _argv(argv: list[str]) -> list[str]:
+        return argv if BWRAP_OK else [*argv, "--no-sandbox"]
+
+    return _argv

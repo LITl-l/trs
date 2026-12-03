@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: cachix/install-nix-action@v32.1.0
+      # Ubuntu 24.04 restricts unprivileged user namespaces, which bubblewrap needs.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: nix flake check
+      - run: nix develop -c pytest -q
+      - name: trs conform on the reference adapter (sandboxed)
+        run: nix run .#trs -- conform tests/fixtures/Settings.qnt --adapter "python3 tests/adapters/settings.py" --seed 1

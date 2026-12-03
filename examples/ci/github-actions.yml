@@ -1,0 +1,51 @@
+# trs in GitHub Actions. Copy to .github/workflows/trs.yml and set the env values.
+# conform runs the adapter in bubblewrap and asks everything twice (determinism) by default.
+name: trs
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  SPEC: spec/Settings.qnt          # the Quint spec
+  ADAPTER: python3 adapter.py      # command that starts the adapter
+  IMPL: src/settings.py            # implementation file to mutate (mutation job only)
+
+jobs:
+  trs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: cachix/install-nix-action@v32.1.0
+      # Ubuntu 24.04 restricts unprivileged user namespaces, which bubblewrap needs.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Pin a revision (github:LITl-l/trs/<rev>) so that trs changes do not land unannounced.
+      - name: Design check
+        run: nix run github:LITl-l/trs -- check "$SPEC"
+      - name: Conformance
+        run: nix run github:LITl-l/trs -- conform "$SPEC" --adapter "$ADAPTER" --record trs-counterexamples
+      - uses: actions/upload-artifact@v7.0.2
+        if: failure()
+        with:
+          name: trs-counterexamples
+          path: trs-counterexamples/
+
+  # Optional and slow: reports the mutants of the implementation that conform does not reject.
+  # Surviving mutants do not fail the job; they show where the comparison is weak.
+  # Language-specific tools (cargo-mutants, mutmut, PIT) can replace this job.
+  mutation:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: cachix/install-nix-action@v32.1.0
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Mutate and conform each mutant
+        run: |
+          mkdir -p mutants
+          nix shell github:LITl-l/trs#universalmutator -c mutate "$IMPL" --mutantDir mutants
+          nix shell github:LITl-l/trs github:LITl-l/trs#universalmutator -c analyze_mutants "$IMPL" \
+            "trs conform $SPEC --adapter '$ADAPTER' --seed 1" --mutantDir mutants --timeout 300
+      - name: Surviving mutants
+        if: always()
+        run: cat notkilled.txt || true

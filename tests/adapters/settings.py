@@ -15,14 +15,22 @@ def decide(i: dict) -> str:
 
 state: dict = {}
 fails = 0
+viewer_calls = 0
 for line in sys.stdin:
     msg = json.loads(line)
     kind = msg["type"]
     if kind == "reset":
-        state, fails = {}, 0
+        state = {}
+        if "leaky" not in BUGS:
+            fails = 0
         reply = {}
     elif kind == "case":
-        reply = {"observation": decide(msg["input"])}
+        answer = decide(msg["input"])
+        if "flaky" in BUGS and msg["input"]["role"] == "Viewer":
+            viewer_calls += 1
+            if viewer_calls % 2 == 0:
+                answer = "Saved"
+        reply = {"observation": answer}
     elif kind == "step":
         action, args = msg["action"], msg["args"]
         if action == "init":
@@ -38,7 +46,7 @@ for line in sys.stdin:
             elif result == "KeptWithError":
                 state["ui"] = "ErrorShown"
                 fails += 1
-                if "drop-draft" in BUGS and fails >= 2:
+                if BUGS & {"drop-draft", "leaky"} and fails >= 2:
                     state["draft"] = "Empty"
             else:
                 state["ui"] = "Denied"
