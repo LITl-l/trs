@@ -106,8 +106,11 @@ module Settings {
 
   var role: Role
   var op: Op
+  /// @observe
   var ui: Ui
+  /// @observe
   var draft: Draft
+  /// @observe
   var saved: bool
   var hadError: bool
 

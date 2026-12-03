@@ -1,10 +1,12 @@
 """ITF traces (Apalache ADR-015) as written by `quint run --mbt`: values, steps, records."""
 
 import json
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from trs.errors import QuintError
 from trs.quint.values import QMap, QSet, Variant
 
 _UNIT = {"#tup": []}
@@ -91,3 +93,22 @@ def write_trace(path: Path, steps: list[Step], states: list[dict], observed: lis
     }
     path.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return path
+
+
+def generate_traces(spec: Path, main: str, n: int, max_steps: int, seed: int, outdir: Path,
+                    quint: str = "quint", timeout: float = 600) -> list[Path]:
+    """Write `n` seeded `quint run --mbt` traces into `outdir` and return them in trace order."""
+    outdir.mkdir(parents=True, exist_ok=True)  # --out-itf does not create its directory
+    proc = subprocess.run(
+        # --n-traces may not exceed --max-samples, so both are n.
+        [quint, "run", str(spec), "--main", main, "--mbt", "--seed", str(seed),
+         "--max-samples", str(n), "--n-traces", str(n), "--max-steps", str(max_steps),
+         "--out-itf", str(outdir / "t{seq}.itf.json")],
+        capture_output=True, text=True, timeout=timeout,
+    )
+    if proc.returncode != 0:
+        raise QuintError(f"quint run failed (exit {proc.returncode}):\n{(proc.stdout + proc.stderr)[-2000:]}")
+    paths = sorted(outdir.glob("t*.itf.json"), key=lambda p: int(p.name[1:].split(".")[0]))
+    if not paths:
+        raise QuintError(f"quint run wrote no traces into {outdir}")
+    return paths
