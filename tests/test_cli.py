@@ -1,3 +1,5 @@
+import shlex
+
 import pytest
 
 from trs import __version__
@@ -81,3 +83,40 @@ def test_value_and_key_errors_exit_two(tmp_path, monkeypatch, capsys):
 
         monkeypatch.setattr("trs.cli.load_ir", boom)
         assert main(["check", str(spec)]) == 2
+
+
+@pytest.mark.quint
+def test_conform_clean_adapter_exits_zero(settings_spec, settings_adapter, capsys):
+    cmd = shlex.join(settings_adapter())
+    code = main(["conform", str(settings_spec), "--adapter", cmd, "--seed", "7", "--traces", "5", "--max-steps", "6"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert out.startswith("seed: 7\n")
+    assert out.rstrip().endswith("0 mismatch(es)")
+
+
+@pytest.mark.quint
+def test_conform_records_a_counterexample_that_replays(settings_spec, settings_adapter, tmp_path, capsys):
+    cmd = shlex.join(settings_adapter("drop-draft"))
+    code = main(["conform", str(settings_spec), "--adapter", cmd, "--seed", "7",
+                 "--traces", "30", "--max-steps", "12", "--record", str(tmp_path / "rec")])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "[mismatch]" in out and "(shrunk from" in out
+    records = sorted((tmp_path / "rec").glob("mismatch-*.itf.json"))
+    assert records
+    assert main(["replay", str(settings_spec), str(records[0]), "--adapter", cmd]) == 1
+    assert main(["replay", str(settings_spec), str(records[0]), "--adapter", shlex.join(settings_adapter())]) == 0
+
+
+@pytest.mark.quint
+def test_conform_with_unstartable_adapter_exits_two(settings_spec, capsys):
+    code = main(["conform", str(settings_spec), "--adapter", "/nonexistent/trs-adapter", "--seed", "1"])
+    assert code == 2
+    assert "cannot start adapter" in capsys.readouterr().err
+
+
+@pytest.mark.quint
+def test_conform_with_empty_adapter_exits_two(settings_spec, capsys):
+    assert main(["conform", str(settings_spec), "--adapter", "", "--seed", "1"]) == 2
+    assert "empty adapter command" in capsys.readouterr().err

@@ -137,3 +137,25 @@ def render(value: Any) -> str:
     if isinstance(value, dict):
         return "{ " + ", ".join(f"{k}: {render(v)}" for k, v in value.items()) + " }"
     raise TypeError(f"cannot render {type(value).__name__}")
+
+
+def canonical(j: Any) -> str:
+    """Stable text of a JSON value: used to order sets and maps and to print findings."""
+    return json.dumps(j, sort_keys=True, ensure_ascii=False)
+
+
+def to_json(value: Any) -> Any:
+    """The adapter-facing JSON form of a Quint value (README: adapter protocol)."""
+    if isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, Variant):
+        return value.tag if value.value is None else {"tag": value.tag, "value": to_json(value.value)}
+    if isinstance(value, (list, tuple)):
+        return [to_json(x) for x in value]
+    if isinstance(value, QSet):
+        return sorted((to_json(x) for x in value.items), key=canonical)
+    if isinstance(value, QMap):
+        return sorted(([to_json(k), to_json(v)] for k, v in value.items), key=canonical)
+    if isinstance(value, dict):
+        return {k: to_json(v) for k, v in value.items()}
+    raise TypeError(f"no JSON form for {type(value).__name__}")
