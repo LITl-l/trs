@@ -1,0 +1,139 @@
+"""Quint REPL value text <-> Python values."""
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Variant:
+    tag: str
+    value: Any = None
+
+
+@dataclass
+class QSet:
+    items: list
+
+
+@dataclass
+class QMap:
+    items: list
+
+
+class ParseError(ValueError):
+    pass
+
+
+_TOKEN = re.compile(
+    r'\s*(?:(?P<str>"(?:[^"\\]|\\.)*")|(?P<int>-?\d+)|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)'
+    r"|(?P<arrow>->)|(?P<punct>[()\[\]{},:]))"
+)
+
+
+def _tokens(text: str) -> list[tuple[str, str]]:
+    text = text.rstrip()
+    out, pos = [], 0
+    while pos < len(text):
+        m = _TOKEN.match(text, pos)
+        if not m or m.end() == pos:
+            raise ParseError(f"unexpected input at {pos}: {text[pos:pos + 20]!r}")
+        out.append((m.lastgroup, m.group(m.lastgroup)))
+        pos = m.end()
+    return out
+
+
+class _Parser:
+    def __init__(self, tokens: list[tuple[str, str]]):
+        self.tokens, self.i = tokens, 0
+
+    def peek(self) -> tuple[str | None, str | None]:
+        return self.tokens[self.i] if self.i < len(self.tokens) else (None, None)
+
+    def take(self, expected: str | None = None) -> tuple[str, str]:
+        kind, val = self.peek()
+        if kind is None or (expected is not None and val != expected):
+            raise ParseError(f"expected {expected or 'a value'}, got {val!r}")
+        self.i += 1
+        return kind, val
+
+    def items(self, close: str, item) -> list:
+        out = []
+        while self.peek()[1] != close:
+            out.append(item())
+            if self.peek()[1] == ",":
+                self.take(",")
+            else:
+                break
+        self.take(close)
+        return out
+
+    def value(self) -> Any:
+        kind, val = self.take()
+        if kind == "str":
+            return json.loads(val)
+        if kind == "int":
+            return int(val)
+        if kind == "ident":
+            if val in ("true", "false"):
+                return val == "true"
+            if self.peek()[1] == "(":
+                self.take("(")
+                if val == "Set":
+                    return QSet(self.items(")", self.value))
+                if val == "Map":
+                    return QMap(self.items(")", self.pair))
+                inner = self.value()
+                self.take(")")
+                return Variant(val, inner)
+            return Variant(val)
+        if val == "[":
+            return self.items("]", self.value)
+        if val == "{":
+            return dict(self.items("}", self.field))
+        if val == "(":
+            return tuple(self.items(")", self.value))
+        raise ParseError(f"unexpected token {val!r}")
+
+    def pair(self) -> tuple:
+        key = self.value()
+        self.take("->")
+        return (key, self.value())
+
+    def field(self) -> tuple[str, Any]:
+        kind, name = self.take()
+        if kind != "ident":
+            raise ParseError(f"expected a field name, got {name!r}")
+        self.take(":")
+        return (name, self.value())
+
+
+def parse(text: str) -> Any:
+    parser = _Parser(_tokens(text))
+    value = parser.value()
+    if parser.i != len(parser.tokens):
+        raise ParseError(f"trailing input after value: {parser.peek()[1]!r}")
+    return value
+
+
+def render(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, Variant):
+        return value.tag if value.value is None else f"{value.tag}({render(value.value)})"
+    if isinstance(value, QSet):
+        return "Set(" + ", ".join(render(x) for x in value.items) + ")"
+    if isinstance(value, QMap):
+        return "Map(" + ", ".join(f"{render(k)} -> {render(v)}" for k, v in value.items) + ")"
+    if isinstance(value, list):
+        return "[" + ", ".join(render(x) for x in value) + "]"
+    if isinstance(value, tuple):
+        return "(" + ", ".join(render(x) for x in value) + ")"
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{k}: {render(v)}" for k, v in value.items()) + " }"
+    raise TypeError(f"cannot render {type(value).__name__}")
