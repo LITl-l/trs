@@ -63,6 +63,10 @@ def _compare(spec: Path, mod: Module, adapter: Adapter, steps: list[Step], quint
     return None, run, observed
 
 
+class Unreproducible(AdapterError):
+    """A shrunk mismatch stopped reproducing: the adapter is nondeterministic."""
+
+
 @dataclass
 class Counterexample:
     trace: str
@@ -101,7 +105,7 @@ def check_trace(spec: Path, mod: Module, adapter: Adapter, name: str, steps: lis
                 break
     k, run, observed = _compare(spec, mod, adapter, steps, quint)
     if k is None or k != len(steps) - 1:
-        raise AdapterError(f"{name}: the mismatch did not reproduce on replay (is the adapter deterministic?)")
+        raise Unreproducible(f"{name}: the mismatch did not reproduce on replay (is the adapter deterministic?)")
     return Counterexample(name, original, steps, run.states[: k + 1], observed[: k + 1])
 
 
@@ -125,7 +129,11 @@ def stateful_findings(spec: Path, mod: Module, adapter: Adapter, traces: list[Pa
         if nd is not None:  # shrinking assumes replay is deterministic
             unstable.append(nd)
             continue
-        cx = check_trace(spec, mod, adapter, name, steps, quint)
+        try:
+            cx = check_trace(spec, mod, adapter, name, steps, quint)
+        except Unreproducible:
+            unstable.append(Finding("nondeterministic", name, "the mismatch did not reproduce while shrinking"))
+            continue
         if cx is not None:
             found.setdefault(canonical([[s.action, _args(s)] for s in cx.steps]), cx)
     return list(found.values()), unstable

@@ -1,15 +1,11 @@
-import shutil
 import sys
 from pathlib import Path
 
-import pytest
-
+from conftest import BWRAP, needs_bwrap
 from trs.adapter import Adapter
-from trs.sandbox import usable, wrap
+from trs.sandbox import wrap
 
 SNOOP = Path(__file__).parent / "adapters" / "snoop.py"
-BWRAP = shutil.which("bwrap")
-needs_bwrap = pytest.mark.skipif(not (BWRAP and usable(BWRAP)), reason="bubblewrap cannot start here")
 
 
 def test_wrap_hides_oracle_files_and_dirs(tmp_path):
@@ -41,3 +37,10 @@ def test_adapter_cannot_read_the_spec_or_hidden_dirs(tmp_path):
         assert ad.case({"path": str(spec)}) == 0                      # /dev/null: empty
         assert ad.case({"path": str(hidden / "t0.itf.json")}) == "FileNotFoundError"
         assert ad.case({"path": str(visible)}) == 5                   # the rest stays readable
+
+
+def test_wrap_skips_hidden_files_that_do_not_exist(tmp_path):
+    spec = tmp_path / "Spec.qnt"
+    spec.write_text("module Spec {}\n")
+    argv = wrap("/bin/bwrap", ["a"], spec, hide_files=[tmp_path / "typo.itf.json"])
+    assert str(tmp_path / "typo.itf.json") not in argv

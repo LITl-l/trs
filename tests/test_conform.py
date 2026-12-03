@@ -1,7 +1,8 @@
 import pytest
 
 from trs.adapter import Adapter
-from trs.conform import has_stateful, has_stateless, stateful_findings, stateless_findings
+from trs.conform import (Unreproducible, check_trace, has_stateful, has_stateless, stateful_findings,
+                        stateless_findings)
 from trs.quint.ir import load_ir, module_of
 from trs.quint.itf import generate_traces
 from trs.quint.values import Variant, to_json
@@ -78,3 +79,22 @@ def test_state_leaking_across_reset_is_nondeterministic(settings_spec, mod, sett
     with Adapter(settings_adapter("leaky")) as ad:
         _, unstable = stateful_findings(settings_spec, mod, ad, traces)
     assert unstable and {f.kind for f in unstable} == {"nondeterministic"}
+
+
+def test_shrink_that_stops_reproducing_is_nondeterminism(settings_spec, mod, monkeypatch, tmp_path):
+    calls = []
+
+    def compare(spec, mod, adapter, steps, quint):  # mismatches once, then never again
+        calls.append(len(steps))
+        return (len(steps) - 1 if len(calls) == 1 else None), None, []
+
+    trace = tmp_path / "t0.itf.json"
+    monkeypatch.setattr("trs.conform._compare", compare)
+    monkeypatch.setattr("trs.conform._nondeterminism", lambda *a: None)
+    monkeypatch.setattr("trs.conform.load_steps", lambda p: [object()] * 3)
+    cxs, unstable = stateful_findings(settings_spec, mod, None, [trace])
+    assert cxs == []
+    assert [(f.kind, f.subject) for f in unstable] == [("nondeterministic", "t0")]
+    with pytest.raises(Unreproducible):
+        calls.clear()
+        check_trace(settings_spec, mod, None, "t0", [object()] * 3)

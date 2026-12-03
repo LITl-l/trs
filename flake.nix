@@ -20,7 +20,7 @@
             fileset = pkgs.lib.fileset.unions [ ./pyproject.toml ./src ./tests ];
           };
           build-system = [ pkgs.python3Packages.setuptools ];
-          makeWrapperArgs = [ "--prefix" "PATH" ":" (pkgs.lib.makeBinPath ([ pkgs.quint ] ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.bubblewrap ])) ];
+          makeWrapperArgs = [ "--prefix" "PATH" ":" (pkgs.lib.makeBinPath ([ pkgs.quint ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.bubblewrap ])) ];
           nativeCheckInputs = [ pkgs.python3Packages.pytestCheckHook ];
           # Integration tests start quint/Apalache; they run in the devShell and CI, not in the sandbox.
           pytestFlags = [ "-m" "not quint" ];
@@ -47,7 +47,7 @@
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
           packages = [ (pkgs.python3.withPackages (ps: [ ps.pytest ])) pkgs.quint ]
-            ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.bubblewrap ];
+            ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.bubblewrap ];
         };
         mutation = pkgs.mkShell {
           packages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.trs
@@ -58,6 +58,7 @@
 
       checks = forAll (pkgs: {
         trs = self.packages.${pkgs.stdenv.hostPlatform.system}.trs;
+        universalmutator = self.packages.${pkgs.stdenv.hostPlatform.system}.universalmutator;
       });
     };
 }

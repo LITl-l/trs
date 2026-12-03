@@ -10,12 +10,12 @@ from pathlib import Path
 from trs import __version__
 from trs.adapter import Adapter, AdapterError
 from trs.check import Finding, dynamic_findings, static_findings
-from trs.conform import check_trace, has_stateful, has_stateless, stateful_findings, stateless_findings
+from trs.conform import Unreproducible, check_trace, has_stateful, has_stateless, stateful_findings, stateless_findings
 from trs.errors import QuintError
 from trs.matrix import build_matrix
 from trs.quint.ir import Module, load_ir, module_of
 from trs.quint.itf import generate_traces, load_steps, write_trace
-from trs.sandbox import wrap
+from trs.sandbox import usable, wrap
 
 
 def _report(found: list[Finding], noun: str) -> int:
@@ -38,8 +38,10 @@ def _adapter_cmd(args: argparse.Namespace, hide_dirs: list[Path] = (), hide_file
     bwrap = shutil.which("bwrap")
     if bwrap is None:
         raise AdapterError("bubblewrap (bwrap) not found: install it, or pass --no-sandbox to run the adapter unguarded")
+    if not usable(bwrap):
+        raise AdapterError("bubblewrap cannot create its namespaces here: see README (サンドボックス), or pass --no-sandbox")
     if shutil.which(cmd[0]) is None:  # under bwrap a missing program is only an opaque exit 1
-        raise AdapterError(f"cannot start adapter {cmd!r}: {cmd[0]!r} not found")
+        raise AdapterError(f"cannot start adapter {cmd!r}: {cmd[0]!r} not found or not executable")
     print("sandbox: bubblewrap")
     return wrap(bwrap, cmd, args.spec, hide_dirs, hide_files)
 
@@ -50,6 +52,9 @@ def _conform(args: argparse.Namespace, mod: Module) -> int:
     seed = args.seed if args.seed is not None else random.randrange(2**31)
     print(f"seed: {seed}")
     if args.record:
+        record, cwd = args.record.resolve(), Path.cwd().resolve()
+        if cwd == record or record in cwd.parents:
+            raise ValueError("--record must not contain the working directory (the sandbox hides it from the adapter)")
         args.record.mkdir(parents=True, exist_ok=True)  # must exist before the sandbox hides it
     found: list[Finding] = []
     with tempfile.TemporaryDirectory(prefix="trs-") as tmp:
@@ -75,9 +80,16 @@ def _conform(args: argparse.Namespace, mod: Module) -> int:
 
 
 def _replay(args: argparse.Namespace, mod: Module) -> int:
-    with Adapter(_adapter_cmd(args, hide_files=[args.trace])) as adapter:
-        cx = check_trace(args.spec, mod, adapter, args.trace.name, load_steps(args.trace))
-    return _report([cx.finding()] if cx else [], "mismatch(es)")
+    steps = load_steps(args.trace)  # before bwrap: it creates a missing bind target on the real filesystem
+    siblings = sorted(args.trace.resolve().parent.glob("*.itf.json"))  # records hold model states
+    found: list[Finding] = []
+    with Adapter(_adapter_cmd(args, hide_files=[args.trace, *siblings])) as adapter:
+        try:
+            cx = check_trace(args.spec, mod, adapter, args.trace.name, steps)
+            found = [cx.finding()] if cx else []
+        except Unreproducible:
+            found = [Finding("nondeterministic", args.trace.name, "the mismatch did not reproduce while shrinking")]
+    return _report(found, "mismatch(es)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -113,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     replay.add_argument("--adapter", required=True, help="command that starts the adapter (split like a shell)")
     replay.add_argument("--main", help="module name (default: file stem)")
     replay.add_argument("--no-sandbox", action="store_true",
-                         help="run the adapter without bubblewrap (it can then read the spec and records)")
+                        help="run the adapter without bubblewrap (it can then read the spec and records)")
 
     args = parser.parse_args(argv)
     try:

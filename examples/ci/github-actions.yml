@@ -19,6 +19,7 @@ jobs:
       - uses: cachix/install-nix-action@v32.1.0
       # Ubuntu 24.04 restricts unprivileged user namespaces, which bubblewrap needs.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Pin a revision (github:LITl-l/trs/<rev>) so that trs changes do not land unannounced.
       - name: Design check
         run: nix run github:LITl-l/trs -- check "$SPEC"
       - name: Conformance
@@ -29,7 +30,8 @@ jobs:
           name: trs-counterexamples
           path: trs-counterexamples/
 
-  # Optional and slow: every mutant of the implementation must make conform fail.
+  # Optional and slow: reports the mutants of the implementation that conform does not reject.
+  # Surviving mutants do not fail the job; they show where the comparison is weak.
   # Language-specific tools (cargo-mutants, mutmut, PIT) can replace this job.
   mutation:
     if: github.event_name == 'workflow_dispatch'

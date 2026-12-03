@@ -87,9 +87,11 @@ Linux では、アダプタを bubblewrap の中で起動する (`sandbox: bubbl
 
 ネットワークとその他のファイルは見える。アダプタが自分のコードや、テスト対象のサーバーを使えるようにするためである。これは、実行時に期待値を読むアダプタへの対策である。仕様を見て書いたアダプタが値を埋め込む手口は、実装のミューテーションテストで見つける。
 
+既知の抜け道がある。`.git` や `.jj` の中のオブジェクト、Nix ストアにあるリポジトリの複製、WSL の `/mnt/wslg/distro` のような同じファイルシステムの別のマウントは隠さない。実行時に期待値を読むアダプタを防ぐもので、セキュリティ境界ではない。
+
 - macOS ではサンドボックスなしで実行し、`sandbox: off (bubblewrap is Linux-only)` と表示する。
 - Linux で `bwrap` が見つからなければ、終了コード 2 で止まる。`--no-sandbox` を付けると、サンドボックスなしで実行する。
-- Ubuntu 24.04 以降は、非特権のユーザー名前空間を AppArmor が制限している。bubblewrap を使うには `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` が要る。
+- Ubuntu 24.04 以降は、非特権のユーザー名前空間を AppArmor が制限している。bubblewrap を使うには `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` が要る。bubblewrap が名前空間を作れないと、終了コード 2 で止まる。`--no-sandbox` を付けると、サンドボックスなしで実行する。
 
 ### ステップと action の対応
 
