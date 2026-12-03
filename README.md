@@ -28,6 +28,8 @@ trs は Quint のモジュールを、次の名前で読む。
 | `Inv_*` | 不変条件 (`quint verify` で成り立つこと) |
 | `Witness_*` | AC の到達可能性 (`not(Witness_*)` に反例があること) |
 | docstring `@coverage all` (因子の型) | 網羅のためだけに置く因子。`trs matrix` の警告を止める |
+| `decide(i: Input)` | 状態を持たない振る舞いのオラクル (`trs conform` が全入力で評価する) |
+| docstring `@observe` (`var`) | `trs conform` が実装の観測と比べる状態変数 |
 
 例: [`tests/fixtures/Settings.qnt`](tests/fixtures/Settings.qnt)
 
@@ -48,6 +50,55 @@ action step = true
 | `--max-steps N` | `check` | `Inv_*` と `Witness_*` は N ステップまでしか検査しない (既定 10)。それより深い違反や到達は見えない |
 | `--no-verify` | `check` | Apalache を使う検査 (`Inv_*` / `Witness_*`) を飛ばす |
 | `--max-refs N` | `matrix` | 1 行が参照する列がこの数を超えると警告する (既定 4) |
+
+## 実装との照合 (`trs conform`)
+
+```sh
+trs conform spec/Settings.qnt --adapter "python3 adapter.py" --record out/
+trs replay  spec/Settings.qnt out/mismatch-1.itf.json --adapter "python3 adapter.py"
+```
+
+- **状態を持たない振る舞い:** `decide(i)` と `ALL_INPUTS` があれば、全入力をアダプタに `case` として送り、`decide` の値と比べる。
+- **状態を持つ流れ:** `/// @observe` を付けた `var` があれば、`quint run --mbt` でトレースを生成する。各ステップをアダプタに `step` として送り、ステップごとに観測を比べる。
+  - 不一致は、モデルが受け付ける最短のステップ列まで縮める。
+  - `--record` を付けると、縮めたものを ITF で保存する。`trs replay` で再生できる。
+- `seed:` が最初に表示される。`--seed` に渡すと、同じトレースを再現できる。
+- 終了コード: 0 = 一致、1 = 不一致あり、2 = ツール・入力・アダプタのエラー。
+
+| オプション | 意味 |
+|---|---|
+| `--adapter CMD` | アダプタを起動するコマンド (シェルと同じ規則で分割する) |
+| `--traces N` | 生成するトレースの数 (既定 20) |
+| `--max-steps N` | 1 トレースの最大ステップ数 (既定 10) |
+| `--seed N` | トレース生成の seed (既定は乱数) |
+| `--record DIR` | 縮めた不一致の保存先 |
+
+### ステップと action の対応
+
+トレースの各ステップは、`mbt::actionTaken` (action 名) と、そのステップで選ばれた `nondet` の値の組である。モデルでの再生には、次の action を呼ぶ。
+
+- action 自身の引数名が、選ばれた `nondet` の名前と一致すれば、その action。
+- そうでなければ、引数名が選ばれた `nondet` の名前とちょうど一致する、ただ 1 つの action。例: `init` の `nondet r`, `nondet o` に対して `initWith(r, o)`。
+
+### アダプタのプロトコル
+
+標準入出力で、JSON を 1 行ずつやり取りする。アダプタに期待値が送られることはない。
+
+| trs → アダプタ | アダプタ → trs |
+|---|---|
+| `{"type": "reset"}` | 任意の JSON オブジェクト (例: `{}`) |
+| `{"type": "step", "action": "init", "args": {"r": "Admin", "o": "Change"}}` | `{"observation": {"ui": "Editing", "draft": "Empty", "saved": false}}` |
+| `{"type": "case", "input": {"role": "Viewer", "op": "Add", "net": "NetOk"}}` | `{"observation": "Rejected"}` |
+| (どの要求にも) | `{"error": "..."}` (ツールのエラーとして扱う) |
+
+値の JSON 表現:
+
+- payload のない variant は、タグの文字列 (`"Admin"`)。payload のある variant は `{"tag": ..., "value": ...}`。
+- レコードはオブジェクト、タプルとリストは配列。
+- 集合は、要素の JSON テキスト順に並べた配列。マップは `[k, v]` の配列で、同じ順に並べる。
+- `observation` は、`@observe` を付けた状態変数を、名前をキーとするオブジェクトにしたもの。
+
+例: [`tests/adapters/settings.py`](tests/adapters/settings.py)
 
 ## 開発
 

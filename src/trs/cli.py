@@ -1,13 +1,59 @@
 import argparse
+import random
+import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from trs import __version__
-from trs.check import dynamic_findings, static_findings
+from trs.adapter import Adapter, AdapterError
+from trs.check import Finding, dynamic_findings, static_findings
+from trs.conform import check_trace, has_stateful, has_stateless, stateful_counterexamples, stateless_findings
 from trs.errors import QuintError
 from trs.matrix import build_matrix
-from trs.quint.ir import load_ir, module_of
+from trs.quint.ir import Module, load_ir, module_of
+from trs.quint.itf import generate_traces, load_steps, write_trace
+
+
+def _report(found: list[Finding], noun: str) -> int:
+    for f in found:
+        print(f.line())
+    print(f"{len(found)} {noun}")
+    return 1 if found else 0
+
+
+def _conform(args: argparse.Namespace, mod: Module) -> int:
+    if not (has_stateless(mod) or has_stateful(mod)):
+        raise QuintError("nothing to conform: define decide and ALL_INPUTS, or tag state variables with @observe")
+    seed = args.seed if args.seed is not None else random.randrange(2**31)
+    print(f"seed: {seed}")
+    found: list[Finding] = []
+    with Adapter(shlex.split(args.adapter)) as adapter:
+        if has_stateless(mod):
+            found += stateless_findings(args.spec, mod, adapter)
+        else:
+            print("stateless: skipped (no decide / ALL_INPUTS)")
+        if has_stateful(mod):
+            with tempfile.TemporaryDirectory() as tmp:
+                traces = generate_traces(args.spec, mod.name, args.traces, args.max_steps, seed, Path(tmp))
+                counterexamples = stateful_counterexamples(args.spec, mod, adapter, traces)
+            for n, cx in enumerate(counterexamples, 1):
+                found.append(cx.finding())
+                if args.record:
+                    args.record.mkdir(parents=True, exist_ok=True)
+                    path = write_trace(args.record / f"mismatch-{n}.itf.json", cx.steps, cx.model, cx.observed,
+                                       args.spec.name, f"trs counterexample (seed {seed}, {cx.trace})")
+                    print(f"recorded: {path}")
+        else:
+            print("stateful: skipped (no state variable tagged @observe)")
+    return _report(found, "mismatch(es)")
+
+
+def _replay(args: argparse.Namespace, mod: Module) -> int:
+    with Adapter(shlex.split(args.adapter)) as adapter:
+        cx = check_trace(args.spec, mod, adapter, args.trace.name, load_steps(args.trace))
+    return _report([cx.finding()] if cx else [], "mismatch(es)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,6 +72,21 @@ def main(argv: list[str] | None = None) -> int:
     matrix.add_argument("--main", help="module name (default: file stem)")
     matrix.add_argument("--max-refs", type=int, default=4)
 
+    conform = sub.add_parser("conform", help="compare an adapter with the spec: every input, then generated traces")
+    conform.add_argument("spec", type=Path)
+    conform.add_argument("--adapter", required=True, help="command that starts the adapter (split like a shell)")
+    conform.add_argument("--main", help="module name (default: file stem)")
+    conform.add_argument("--traces", type=int, default=20, help="number of generated traces")
+    conform.add_argument("--max-steps", type=int, default=10, help="maximum steps per trace")
+    conform.add_argument("--seed", type=int, help="seed for trace generation (default: random, printed)")
+    conform.add_argument("--record", type=Path, help="directory for shrunk counterexamples (ITF)")
+
+    replay = sub.add_parser("replay", help="replay one ITF trace on the adapter (shrinks a mismatch)")
+    replay.add_argument("spec", type=Path)
+    replay.add_argument("trace", type=Path)
+    replay.add_argument("--adapter", required=True, help="command that starts the adapter (split like a shell)")
+    replay.add_argument("--main", help="module name (default: file stem)")
+
     args = parser.parse_args(argv)
     try:
         if not args.spec.is_file():
@@ -34,13 +95,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "matrix":
             print(build_matrix(mod, max_refs=args.max_refs).render())
             return 0
+        if args.cmd == "conform":
+            return _conform(args, mod)
+        if args.cmd == "replay":
+            return _replay(args, mod)
         found = static_findings(args.spec, mod)
         if not args.no_verify:
             found += dynamic_findings(args.spec, mod, max_steps=args.max_steps)
-        for f in found:
-            print(f.line())
-        print(f"{len(found)} finding(s)")
-        return 1 if found else 0
-    except (QuintError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+        return _report(found, "finding(s)")
+    except (QuintError, AdapterError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
         print(f"trs: {e}", file=sys.stderr)
         return 2
