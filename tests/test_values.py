@@ -1,6 +1,6 @@
 import pytest
 
-from trs.quint.values import ParseError, QMap, QSet, Variant, parse, render
+from trs.quint.values import ParseError, QMap, QSet, Variant, canonical, parse, render, to_json
 
 
 def test_scalars():
@@ -45,3 +45,16 @@ def test_garbage_raises():
         parse("Set(1, ")
     with pytest.raises(ParseError):
         parse("1 2")
+
+
+def test_to_json_gives_the_adapter_form():
+    assert to_json(Variant("Admin")) == "Admin"
+    assert to_json(Variant("Total", 6)) == {"tag": "Total", "value": 6}
+    assert to_json({"role": Variant("Viewer"), "saved": False}) == {"role": "Viewer", "saved": False}
+    assert to_json((1, "a")) == [1, "a"]
+    assert to_json(QSet([3, 1, 2])) == [1, 2, 3]
+    assert to_json(QMap([(Variant("B"), 1), (Variant("A"), 2)])) == [["A", 2], ["B", 1]]
+
+
+def test_canonical_is_key_order_independent():
+    assert canonical({"b": 1, "a": "権限"}) == '{"a": "権限", "b": 1}'
