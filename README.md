@@ -34,8 +34,8 @@ trs は Quint のモジュールを、次の名前で読む。
 どのモジュールにも `init` と `step` が要る (無いと `quint compile` が QNT404 で失敗する)。決定表だけの仕様には、中身のない定義を置く。
 
 ```quint
-action init = all { x' = 0 }
-action step = all { x' = x }
+action init = true
+action step = true
 ```
 
 `acId` は `str` を返す。`@rule` の docstring は規則 ID から始める (`/// @rule R-01 ...`)。
@@ -47,7 +47,7 @@ action step = all { x' = x }
 | `--main NAME` | `check` / `matrix` | 読むモジュール。既定はファイル名の stem。仕様内に存在する名前でなければならない (無ければ終了コード 2) |
 | `--max-steps N` | `check` | `Inv_*` と `Witness_*` は N ステップまでしか検査しない (既定 10)。それより深い違反や到達は見えない |
 | `--no-verify` | `check` | Apalache を使う検査 (`Inv_*` / `Witness_*`) を飛ばす |
-| `--max-refs N` | `matrix` | 1 行に出す参照の上限 (既定 4) |
+| `--max-refs N` | `matrix` | 1 行が参照する列がこの数を超えると警告する (既定 4) |
 
 ## 開発
 
