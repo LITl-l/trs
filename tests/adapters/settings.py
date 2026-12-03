@@ -1,0 +1,48 @@
+"""Reference adapter for tests/fixtures/Settings.qnt. Bugs to inject are passed as arguments."""
+
+import json
+import sys
+
+BUGS = set(sys.argv[1:])
+OBSERVED = ("ui", "draft", "saved")
+
+
+def decide(i: dict) -> str:
+    if i["role"] == "Viewer":
+        return "Saved" if "viewer-saves" in BUGS else "Rejected"
+    return "Saved" if i["net"] == "NetOk" else "KeptWithError"
+
+
+state: dict = {}
+fails = 0
+for line in sys.stdin:
+    msg = json.loads(line)
+    kind = msg["type"]
+    if kind == "reset":
+        state, fails = {}, 0
+        reply = {}
+    elif kind == "case":
+        reply = {"observation": decide(msg["input"])}
+    elif kind == "step":
+        action, args = msg["action"], msg["args"]
+        if action == "init":
+            state = {"role": args["r"], "op": args["o"], "ui": "Editing", "draft": "Empty", "saved": False}
+        elif action == "edit":
+            state["draft"] = "Edited"
+        elif action in ("save", "retry"):
+            state["ui"] = "Saving"
+        elif action == "respond":
+            result = decide({"role": state["role"], "op": state["op"], "net": args["n"]})
+            if result == "Saved":
+                state.update(ui="Done", saved=True)
+            elif result == "KeptWithError":
+                state["ui"] = "ErrorShown"
+                fails += 1
+                if "drop-draft" in BUGS and fails >= 2:
+                    state["draft"] = "Empty"
+            else:
+                state["ui"] = "Denied"
+        reply = {"observation": {k: state[k] for k in OBSERVED}}
+    else:
+        reply = {"error": f"unknown message type {kind!r}"}
+    print(json.dumps(reply), flush=True)

@@ -1,3 +1,4 @@
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -23,3 +24,15 @@ def mutate() -> Callable[[Path, str, str], Path]:
         return spec
 
     return _mutate
+
+
+ADAPTERS = Path(__file__).parent / "adapters"
+
+
+@pytest.fixture
+def settings_adapter() -> Callable[..., list[str]]:
+    """Command line of the reference adapter, with optional bugs (`drop-draft`, `viewer-saves`)."""
+    def _cmd(*bugs: str) -> list[str]:
+        return [sys.executable, str(ADAPTERS / "settings.py"), *bugs]
+
+    return _cmd
