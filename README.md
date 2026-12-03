@@ -136,3 +136,7 @@ nix develop -c pytest -q   # 全テスト (quint が要るものを含む)
 Nix のビルドは `-m "not quint"` のテストだけを走らせる。
 
 `.github/workflows/ci.yml` は、PR ごとに `nix flake check`、全テスト、サンドボックス下の `conform` を走らせる。`mutation.yml` は、参照実装の変異を週 1 回走らせる。
+
+## ライセンス
+
+MIT。[LICENSE](LICENSE) を参照。
