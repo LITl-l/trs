@@ -74,6 +74,22 @@ trs replay  spec/Settings.qnt out/mismatch-1.itf.json --adapter "python3 adapter
 | `--max-steps N` | 1 トレースの最大ステップ数 (既定 10) |
 | `--seed N` | トレース生成の seed (既定は乱数) |
 | `--record DIR` | 縮めた不一致の保存先 |
+| `--no-sandbox` | アダプタを bubblewrap なしで起動する (conform / replay) |
+
+### サンドボックス
+
+Linux では、アダプタを bubblewrap の中で起動する (`sandbox: bubblewrap` と表示する)。アダプタからは次のものが見えない。
+
+- 仕様のディレクトリ以下にある `*.qnt` と `*.itf.json` (中身が空に見える)
+- 生成したトレースの一時ディレクトリと `--record` の保存先
+- `trs replay` で再生するトレース
+- trs 自身のプロセス (PID 名前空間を分ける)
+
+ネットワークとその他のファイルは見える。アダプタが自分のコードや、テスト対象のサーバーを使えるようにするためである。これは、実行時に期待値を読むアダプタへの対策である。仕様を見て書いたアダプタが値を埋め込む手口は、実装のミューテーションテストで見つける。
+
+- macOS ではサンドボックスなしで実行し、`sandbox: off (bubblewrap is Linux-only)` と表示する。
+- Linux で `bwrap` が見つからなければ、終了コード 2 で止まる。`--no-sandbox` を付けると、サンドボックスなしで実行する。
+- Ubuntu 24.04 以降は、非特権のユーザー名前空間を AppArmor が制限している。bubblewrap を使うには `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` が要る。
 
 ### ステップと action の対応
 

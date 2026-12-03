@@ -1,6 +1,7 @@
 import argparse
 import random
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ from trs.errors import QuintError
 from trs.matrix import build_matrix
 from trs.quint.ir import Module, load_ir, module_of
 from trs.quint.itf import generate_traces, load_steps, write_trace
+from trs.sandbox import wrap
 
 
 def _report(found: list[Finding], noun: str) -> int:
@@ -23,36 +25,57 @@ def _report(found: list[Finding], noun: str) -> int:
     return 1 if found else 0
 
 
+def _adapter_cmd(args: argparse.Namespace, hide_dirs: list[Path] = (), hide_files: list[Path] = ()) -> list[str]:
+    cmd = shlex.split(args.adapter)
+    if not cmd:
+        raise AdapterError("empty adapter command")
+    if args.no_sandbox:
+        print("sandbox: off (--no-sandbox)")
+        return cmd
+    if not sys.platform.startswith("linux"):
+        print("sandbox: off (bubblewrap is Linux-only)")
+        return cmd
+    bwrap = shutil.which("bwrap")
+    if bwrap is None:
+        raise AdapterError("bubblewrap (bwrap) not found: install it, or pass --no-sandbox to run the adapter unguarded")
+    if shutil.which(cmd[0]) is None:  # under bwrap a missing program is only an opaque exit 1
+        raise AdapterError(f"cannot start adapter {cmd!r}: {cmd[0]!r} not found")
+    print("sandbox: bubblewrap")
+    return wrap(bwrap, cmd, args.spec, hide_dirs, hide_files)
+
+
 def _conform(args: argparse.Namespace, mod: Module) -> int:
     if not (has_stateless(mod) or has_stateful(mod)):
         raise QuintError("nothing to conform: define decide and ALL_INPUTS, or tag state variables with @observe")
     seed = args.seed if args.seed is not None else random.randrange(2**31)
     print(f"seed: {seed}")
+    if args.record:
+        args.record.mkdir(parents=True, exist_ok=True)  # must exist before the sandbox hides it
     found: list[Finding] = []
-    with Adapter(shlex.split(args.adapter)) as adapter:
-        if has_stateless(mod):
-            found += stateless_findings(args.spec, mod, adapter)
-        else:
-            print("stateless: skipped (no decide / ALL_INPUTS)")
-        if has_stateful(mod):
-            with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(prefix="trs-") as tmp:
+        hide = [Path(tmp), *([args.record] if args.record else [])]
+        with Adapter(_adapter_cmd(args, hide)) as adapter:
+            if has_stateless(mod):
+                found += stateless_findings(args.spec, mod, adapter)
+            else:
+                print("stateless: skipped (no decide / ALL_INPUTS)")
+            if has_stateful(mod):
                 traces = generate_traces(args.spec, mod.name, args.traces, args.max_steps, seed, Path(tmp))
                 counterexamples, unstable = stateful_findings(args.spec, mod, adapter, traces)
-            found += unstable
-            for n, cx in enumerate(counterexamples, 1):
-                found.append(cx.finding())
-                if args.record:
-                    args.record.mkdir(parents=True, exist_ok=True)
-                    path = write_trace(args.record / f"mismatch-{n}.itf.json", cx.steps, cx.model, cx.observed,
-                                       args.spec.name, f"trs counterexample (seed {seed}, {cx.trace})")
-                    print(f"recorded: {path}")
-        else:
-            print("stateful: skipped (no state variable tagged @observe)")
+                found += unstable
+                for n, cx in enumerate(counterexamples, 1):
+                    found.append(cx.finding())
+                    if args.record:
+                        path = write_trace(args.record / f"mismatch-{n}.itf.json", cx.steps, cx.model, cx.observed,
+                                           args.spec.name, f"trs counterexample (seed {seed}, {cx.trace})")
+                        print(f"recorded: {path}")
+            else:
+                print("stateful: skipped (no state variable tagged @observe)")
     return _report(found, "mismatch(es)")
 
 
 def _replay(args: argparse.Namespace, mod: Module) -> int:
-    with Adapter(shlex.split(args.adapter)) as adapter:
+    with Adapter(_adapter_cmd(args, hide_files=[args.trace])) as adapter:
         cx = check_trace(args.spec, mod, adapter, args.trace.name, load_steps(args.trace))
     return _report([cx.finding()] if cx else [], "mismatch(es)")
 
@@ -81,12 +104,16 @@ def main(argv: list[str] | None = None) -> int:
     conform.add_argument("--max-steps", type=int, default=10, help="maximum steps per trace")
     conform.add_argument("--seed", type=int, help="seed for trace generation (default: random, printed)")
     conform.add_argument("--record", type=Path, help="directory for shrunk counterexamples (ITF)")
+    conform.add_argument("--no-sandbox", action="store_true",
+                         help="run the adapter without bubblewrap (it can then read the spec and records)")
 
     replay = sub.add_parser("replay", help="replay one ITF trace on the adapter (shrinks a mismatch)")
     replay.add_argument("spec", type=Path)
     replay.add_argument("trace", type=Path)
     replay.add_argument("--adapter", required=True, help="command that starts the adapter (split like a shell)")
     replay.add_argument("--main", help="module name (default: file stem)")
+    replay.add_argument("--no-sandbox", action="store_true",
+                         help="run the adapter without bubblewrap (it can then read the spec and records)")
 
     args = parser.parse_args(argv)
     try:

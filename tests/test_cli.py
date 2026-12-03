@@ -1,9 +1,11 @@
 import shlex
+import shutil
 
 import pytest
 
 from trs import __version__
 from trs.cli import main
+from trs.sandbox import usable
 
 
 def test_version_flag_prints_version(capsys):
@@ -93,6 +95,29 @@ def test_conform_clean_adapter_exits_zero(settings_spec, settings_adapter, capsy
     assert code == 0
     assert out.startswith("seed: 7\n")
     assert out.rstrip().endswith("0 mismatch(es)")
+    if shutil.which("bwrap") and usable(shutil.which("bwrap")):
+        assert "sandbox: bubblewrap" in out
+
+
+@pytest.mark.quint
+def test_conform_without_bwrap_on_linux_exits_two(settings_spec, settings_adapter, monkeypatch, capsys):
+    monkeypatch.setattr("trs.cli.sys.platform", "linux")
+    monkeypatch.setattr("trs.cli.shutil.which", lambda name: None)
+    code = main(["conform", str(settings_spec), "--adapter", shlex.join(settings_adapter()), "--seed", "1"])
+    assert code == 2
+    assert "--no-sandbox" in capsys.readouterr().err
+
+
+@pytest.mark.quint
+def test_conform_says_when_the_sandbox_is_off(settings_spec, settings_adapter, monkeypatch, capsys):
+    monkeypatch.setattr("trs.cli.sys.platform", "darwin")
+    code = main(["conform", str(settings_spec), "--adapter", shlex.join(settings_adapter()),
+                 "--seed", "7", "--traces", "2", "--max-steps", "4"])
+    assert code == 0
+    assert "sandbox: off (bubblewrap is Linux-only)" in capsys.readouterr().out
+    code = main(["conform", str(settings_spec), "--adapter", shlex.join(settings_adapter()),
+                 "--seed", "7", "--traces", "2", "--max-steps", "4", "--no-sandbox"])
+    assert "sandbox: off (--no-sandbox)" in capsys.readouterr().out
 
 
 @pytest.mark.quint
