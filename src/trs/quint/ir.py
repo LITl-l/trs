@@ -18,8 +18,21 @@ def load_ir(spec: Path, quint: str = "quint") -> dict:
             [quint, "compile", "--target", "json", "--out", str(out), str(spec)], capture_output=True, text=True
         )
         if proc.returncode != 0:
-            raise QuintError(f"quint compile failed for {spec}:\n{proc.stderr.strip() or proc.stdout.strip()}")
-        return json.loads(out.read_text())
+            raise QuintError(f"quint compile failed for {spec}:\n{_compile_errors(proc, out)}")
+        try:
+            return json.loads(out.read_text())
+        except (OSError, ValueError) as e:
+            raise QuintError(f"quint compile wrote no usable IR for {spec}: {e}") from e
+
+
+def _compile_errors(proc: subprocess.CompletedProcess, out: Path) -> str:
+    # quint 0.33.1 reports type/name errors only in the --out file; stdout and stderr stay empty.
+    msgs: list[str] = []
+    try:
+        msgs = [str(e.get("explanation", e)) for e in json.loads(out.read_text()).get("errors", [])]
+    except (OSError, ValueError, AttributeError):
+        pass
+    return "\n".join(msgs) or proc.stderr.strip() or proc.stdout.strip() or "(no message from quint)"
 
 
 @dataclass
@@ -43,7 +56,9 @@ class Module:
 
 def module_of(ir: dict, name: str) -> Module:
     mods = ir["modules"]
-    chosen = next((m for m in mods if m["name"] == name), mods[-1])
+    chosen = next((m for m in mods if m["name"] == name), None)
+    if chosen is None:
+        raise QuintError(f"no module {name!r} in the spec (available: {', '.join(m['name'] for m in mods)}); pass --main")
     return Module(chosen["name"], chosen.get("doc", ""), chosen["declarations"])
 
 
@@ -70,6 +85,8 @@ def docs(mod: Module) -> dict[str, str]:
 
 def input_factors(mod: Module, typename: str = "Input") -> dict[str, str | None]:
     ctor = constructor_types(mod)
+    if typename not in mod.typedefs:
+        raise QuintError(f"module {mod.name} defines no `type {typename}` (the factor record trs reads)")
     rec = mod.typedefs[typename]["type"]
     out: dict[str, str | None] = {}
     for f in rec["fields"]["fields"]:

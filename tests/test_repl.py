@@ -20,3 +20,9 @@ def test_multiline_results_are_kept_whole(settings_spec):
 def test_error_names_the_expression(settings_spec):
     with pytest.raises(QuintError, match="nosuchname"):
         evaluate(settings_spec, "Settings", ["1", "nosuchname"])
+
+
+def test_output_beyond_the_pipe_buffer_is_not_truncated(settings_spec):
+    results = evaluate(settings_spec, "Settings", ["1.to(30000)", "1 + 1"])
+    assert len(results[0]) > 64 * 1024
+    assert results[1] == "2"

@@ -36,3 +36,18 @@ def test_match_branches_of_pre(mod):
     branches = dict(match_branches(mod.defs["pre"]))
     assert set(branches) == {"BasicSaved", "NetFailKept", "ViewerDenied"}
     assert refs(mod, branches["ViewerDenied"]) == {"in.role"}
+
+
+def test_compile_errors_in_the_out_file_reach_the_message(settings_spec, mutate):
+    from trs.errors import QuintError
+
+    mutate(settings_spec, "matching(i).size() == 0)", "nosuchname(i).size() == 0)")
+    with pytest.raises(QuintError, match="not found"):
+        load_ir(settings_spec)
+
+
+def test_missing_module_lists_the_available_ones(settings_spec):
+    from trs.errors import QuintError
+
+    with pytest.raises(QuintError, match="Typo.*Settings"):
+        module_of(load_ir(settings_spec), "Typo")

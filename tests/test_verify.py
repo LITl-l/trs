@@ -31,3 +31,17 @@ def test_unreachable_witness_is_reported(settings_spec, mutate):
 def test_run_verify_outcomes(settings_spec):
     assert run_verify(settings_spec, "Settings", "Inv_KeepDraftOnError", 4) == "holds"
     assert run_verify(settings_spec, "Settings", "not(Witness_RetrySaved)", 8) == "violated"
+
+
+def test_run_verify_passes_its_timeout_to_subprocess(settings_spec, monkeypatch):
+    import subprocess
+
+    seen = {}
+
+    def fake(*a, **kw):
+        seen.update(kw)
+        return subprocess.CompletedProcess(a, 0, "[ok]", "")
+
+    monkeypatch.setattr("trs.check.subprocess.run", fake)
+    assert run_verify(settings_spec, "Settings", "Inv_X", 4, timeout=7) == "holds"
+    assert seen["timeout"] == 7

@@ -41,6 +41,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f.line())
         print(f"{len(found)} finding(s)")
         return 1 if found else 0
-    except (QuintError, OSError, subprocess.TimeoutExpired) as e:
+    except (QuintError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
         print(f"trs: {e}", file=sys.stderr)
         return 2

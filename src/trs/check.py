@@ -52,7 +52,8 @@ def static_findings(spec: Path, mod: Module, quint: str = "quint") -> list[Findi
     rules = _rule_names(mod, tags)
     raw = evaluate(spec, mod.name, _EXPRS + rules, quint=quint)
     all_inputs, gaps, overlaps, vacuous = (parse(text) for text in raw[:4])
-    assert isinstance(all_inputs, QSet)
+    if not isinstance(all_inputs, QSet):
+        raise QuintError("ALL_INPUTS must be a Set of records")
 
     domains: dict[str, set[str]] = {}
     for record in all_inputs.items:
@@ -66,19 +67,22 @@ def static_findings(spec: Path, mod: Module, quint: str = "quint") -> list[Findi
     ]
     found += [Finding("vacuous", ac, "pre is never true") for ac in sorted(vacuous.items)]
     for name, text in zip(rules, raw[4:]):
+        words = tags[name]["rule"][0].split()
+        if not words:
+            raise QuintError(f"{name}: @rule needs a rule id (@rule R-01 ...)")
         if parse(text) is not True:
-            rule_id = tags[name]["rule"][0].split()[0]
+            rule_id = words[0]
             found.append(Finding("rule", name, f"{rule_id} does not hold"))
     return found
 
 
-def run_verify(spec: Path, main: str, invariant: str, max_steps: int, quint: str = "quint") -> str:
+def run_verify(spec: Path, main: str, invariant: str, max_steps: int, quint: str = "quint", timeout: float = 600) -> str:
     # Apalache writes _apalache-out/ into cwd, so run it in a throwaway directory.
     with tempfile.TemporaryDirectory() as tmp:
         proc = subprocess.run(
             [quint, "verify", str(spec.resolve()), "--main", main,
              "--max-steps", str(max_steps), "--invariant", invariant],
-            capture_output=True, text=True, cwd=tmp,
+            capture_output=True, text=True, cwd=tmp, timeout=timeout,
         )
     out = proc.stdout + proc.stderr
     if proc.returncode == 0 and "[ok]" in out:
