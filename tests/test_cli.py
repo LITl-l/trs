@@ -120,3 +120,11 @@ def test_conform_with_unstartable_adapter_exits_two(settings_spec, capsys):
 def test_conform_with_empty_adapter_exits_two(settings_spec, capsys):
     assert main(["conform", str(settings_spec), "--adapter", "", "--seed", "1"]) == 2
     assert "empty adapter command" in capsys.readouterr().err
+
+
+@pytest.mark.quint
+def test_conform_reports_nondeterminism_and_exits_one(settings_spec, settings_adapter, capsys):
+    cmd = shlex.join(settings_adapter("flaky"))
+    code = main(["conform", str(settings_spec), "--adapter", cmd, "--seed", "7", "--traces", "3", "--max-steps", "4"])
+    assert code == 1
+    assert "[nondeterministic]" in capsys.readouterr().out

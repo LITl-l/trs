@@ -24,12 +24,17 @@ def stateless_findings(spec: Path, mod: Module, adapter: Adapter, quint: str = "
     pairs = parse(text)
     if not isinstance(pairs, QSet):
         raise QuintError(f"ALL_INPUTS.map(i => (i, decide(i))) is not a set: {text[:200]}")
+    cases = sorted(((to_json(i), to_json(r)) for i, r in pairs.items), key=lambda p: canonical(p[0]))
+    first = [adapter.case(inp) for inp, _ in cases]
+    # The second pass runs in the other order: an answer must not depend on what was asked before.
+    second = [adapter.case(inp) for inp, _ in reversed(cases)][::-1]
     found = []
-    for inp, expected in sorted(((to_json(i), to_json(r)) for i, r in pairs.items), key=lambda p: canonical(p[0])):
-        observed = adapter.case(inp)
-        if canonical(expected) != canonical(observed):  # not ==: Python has 0 == False
-            found.append(Finding("mismatch", f"case {canonical(inp)}",
-                                 f"oracle {canonical(expected)} != observed {canonical(observed)}"))
+    for (inp, expected), a, b in zip(cases, first, second):
+        where = f"case {canonical(inp)}"
+        if canonical(a) != canonical(b):
+            found.append(Finding("nondeterministic", where, f"first {canonical(a)} != second {canonical(b)}"))
+        elif canonical(expected) != canonical(a):  # not ==: Python has 0 == False
+            found.append(Finding("mismatch", where, f"oracle {canonical(expected)} != observed {canonical(a)}"))
     return found
 
 
@@ -100,11 +105,27 @@ def check_trace(spec: Path, mod: Module, adapter: Adapter, name: str, steps: lis
     return Counterexample(name, original, steps, run.states[: k + 1], observed[: k + 1])
 
 
-def stateful_counterexamples(spec: Path, mod: Module, adapter: Adapter, traces: list[Path],
-                             quint: str = "quint") -> list[Counterexample]:
+def _nondeterminism(adapter: Adapter, name: str, steps: list[Step]) -> Finding | None:
+    first, second = _observe(adapter, steps), _observe(adapter, steps)
+    for k, (a, b) in enumerate(zip(first, second)):
+        if canonical(a) != canonical(b):
+            return Finding("nondeterministic", f"{name} step {k + 1} {steps[k].action}",
+                           f"first {canonical(a)} != second {canonical(b)} (same steps after reset)")
+    return None
+
+
+def stateful_findings(spec: Path, mod: Module, adapter: Adapter, traces: list[Path],
+                      quint: str = "quint") -> tuple[list[Counterexample], list[Finding]]:
+    """Shrunk counterexamples, and the traces whose replay after reset observed something else."""
     found: dict[str, Counterexample] = {}
+    unstable: list[Finding] = []
     for path in traces:
-        cx = check_trace(spec, mod, adapter, path.name.removesuffix(".itf.json"), load_steps(path), quint)
+        name, steps = path.name.removesuffix(".itf.json"), load_steps(path)
+        nd = _nondeterminism(adapter, name, steps)
+        if nd is not None:  # shrinking assumes replay is deterministic
+            unstable.append(nd)
+            continue
+        cx = check_trace(spec, mod, adapter, name, steps, quint)
         if cx is not None:
             found.setdefault(canonical([[s.action, _args(s)] for s in cx.steps]), cx)
-    return list(found.values())
+    return list(found.values()), unstable

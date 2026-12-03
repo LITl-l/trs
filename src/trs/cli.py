@@ -9,7 +9,7 @@ from pathlib import Path
 from trs import __version__
 from trs.adapter import Adapter, AdapterError
 from trs.check import Finding, dynamic_findings, static_findings
-from trs.conform import check_trace, has_stateful, has_stateless, stateful_counterexamples, stateless_findings
+from trs.conform import check_trace, has_stateful, has_stateless, stateful_findings, stateless_findings
 from trs.errors import QuintError
 from trs.matrix import build_matrix
 from trs.quint.ir import Module, load_ir, module_of
@@ -37,7 +37,8 @@ def _conform(args: argparse.Namespace, mod: Module) -> int:
         if has_stateful(mod):
             with tempfile.TemporaryDirectory() as tmp:
                 traces = generate_traces(args.spec, mod.name, args.traces, args.max_steps, seed, Path(tmp))
-                counterexamples = stateful_counterexamples(args.spec, mod, adapter, traces)
+                counterexamples, unstable = stateful_findings(args.spec, mod, adapter, traces)
+            found += unstable
             for n, cx in enumerate(counterexamples, 1):
                 found.append(cx.finding())
                 if args.record:
