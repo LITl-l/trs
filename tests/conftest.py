@@ -41,7 +41,7 @@ def settings_adapter() -> Callable[..., list[str]]:
     return _cmd
 
 
-BWRAP = shutil.which("bwrap")
+BWRAP = shutil.which("bwrap") or ""  # "" when absent: BWRAP_OK is then False and the tests skip
 BWRAP_OK = bool(BWRAP and usable(BWRAP))
 needs_bwrap = pytest.mark.skipif(not BWRAP_OK, reason="bubblewrap cannot start here")
 

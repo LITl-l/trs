@@ -2,24 +2,29 @@
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+
+from trs.jsondata import Json
+
+# Quint has no null, so None is never a Value: Variant uses it to mean "no payload".
+type Value = bool | int | str | Variant | QSet | QMap | list[Value] | tuple[Value, ...] | dict[str, Value]
 
 
 @dataclass(frozen=True)
 class Variant:
     tag: str
-    value: Any = None
+    value: Value | None = None
 
 
 @dataclass
 class QSet:
-    items: list
+    items: list[Value]
 
 
 @dataclass
 class QMap:
-    items: list
+    items: list[tuple[Value, Value]]
 
 
 class ParseError(ValueError):
@@ -34,10 +39,11 @@ _TOKEN = re.compile(
 
 def _tokens(text: str) -> list[tuple[str, str]]:
     text = text.rstrip()
-    out, pos = [], 0
+    out: list[tuple[str, str]] = []
+    pos = 0
     while pos < len(text):
         m = _TOKEN.match(text, pos)
-        if not m or m.end() == pos:
+        if not m or m.end() == pos or m.lastgroup is None:
             raise ParseError(f"unexpected input at {pos}: {text[pos:pos + 20]!r}")
         out.append((m.lastgroup, m.group(m.lastgroup)))
         pos = m.end()
@@ -45,7 +51,7 @@ def _tokens(text: str) -> list[tuple[str, str]]:
 
 
 class _Parser:
-    def __init__(self, tokens: list[tuple[str, str]]):
+    def __init__(self, tokens: list[tuple[str, str]]) -> None:
         self.tokens, self.i = tokens, 0
 
     def peek(self) -> tuple[str | None, str | None]:
@@ -53,13 +59,13 @@ class _Parser:
 
     def take(self, expected: str | None = None) -> tuple[str, str]:
         kind, val = self.peek()
-        if kind is None or (expected is not None and val != expected):
+        if kind is None or val is None or (expected is not None and val != expected):
             raise ParseError(f"expected {expected or 'a value'}, got {val!r}")
         self.i += 1
         return kind, val
 
-    def items(self, close: str, item) -> list:
-        out = []
+    def items[T](self, close: str, item: Callable[[], T]) -> list[T]:
+        out: list[T] = []
         while self.peek()[1] != close:
             out.append(item())
             if self.peek()[1] == ",":
@@ -69,7 +75,7 @@ class _Parser:
         self.take(close)
         return out
 
-    def value(self) -> Any:
+    def value(self) -> Value:
         kind, val = self.take()
         if kind == "str":
             return json.loads(val)
@@ -96,12 +102,12 @@ class _Parser:
             return tuple(self.items(")", self.value))
         raise ParseError(f"unexpected token {val!r}")
 
-    def pair(self) -> tuple:
+    def pair(self) -> tuple[Value, Value]:
         key = self.value()
         self.take("->")
         return (key, self.value())
 
-    def field(self) -> tuple[str, Any]:
+    def field(self) -> tuple[str, Value]:
         kind, name = self.take()
         if kind != "ident":
             raise ParseError(f"expected a field name, got {name!r}")
@@ -109,7 +115,7 @@ class _Parser:
         return (name, self.value())
 
 
-def parse(text: str) -> Any:
+def parse(text: str) -> Value:
     parser = _Parser(_tokens(text))
     value = parser.value()
     if parser.i != len(parser.tokens):
@@ -117,7 +123,7 @@ def parse(text: str) -> Any:
     return value
 
 
-def render(value: Any) -> str:
+def render(value: Value) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
@@ -139,12 +145,12 @@ def render(value: Any) -> str:
     raise TypeError(f"cannot render {type(value).__name__}")
 
 
-def canonical(j: Any) -> str:
+def canonical(j: Json) -> str:
     """Stable text of a JSON value: used to order sets and maps and to print findings."""
     return json.dumps(j, sort_keys=True, ensure_ascii=False)
 
 
-def to_json(value: Any) -> Any:
+def to_json(value: Value) -> Json:
     """The adapter-facing JSON form of a Quint value (README: adapter protocol)."""
     if isinstance(value, (bool, int, str)):
         return value

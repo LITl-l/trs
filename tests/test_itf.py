@@ -2,10 +2,11 @@ import json
 
 import pytest
 
+from trs.jsondata import Json
 from trs.quint.itf import Step, decode, encode, load_steps, steps_of, write_trace
-from trs.quint.values import QMap, QSet, Variant
+from trs.quint.values import QMap, QSet, Value, Variant
 
-UNIT = {"#tup": []}
+UNIT: Json = {"#tup": []}
 NONE = {"tag": "None", "value": UNIT}
 
 
@@ -13,7 +14,7 @@ def some(v):
     return {"tag": "Some", "value": v}
 
 
-TRACE = {
+TRACE: Json = {
     "vars": ["ui", "mbt::actionTaken", "mbt::nondetPicks"],
     "states": [
         {"ui": {"tag": "Editing", "value": UNIT}, "mbt::actionTaken": "init",
@@ -47,14 +48,15 @@ def test_decode_understands_itf_encodings():
 
 
 def test_encode_inverts_decode():
-    for v in [5, True, "x", Variant("A"), Variant("T", 2), (1, 2), QSet([1]), QMap([(1, 2)]), [1], {"a": Variant("B")}]:
+    values: list[Value] = [5, True, "x", Variant("A"), Variant("T", 2), (1, 2), QSet([1]), QMap([(1, 2)]), [1], {"a": Variant("B")}]
+    for v in values:
         assert decode(encode(v)) == v
 
 
 def test_written_trace_loads_back(tmp_path):
     steps = [Step("init", {"r": Variant("Admin"), "o": Variant("Add")}), Step("edit")]
-    states = [{"ui": Variant("Editing")}, {"ui": Variant("Editing")}]
-    observed = [{"ui": "Editing"}, {"ui": "Editing"}]
+    states: list[dict[str, Value]] = [{"ui": Variant("Editing")}, {"ui": Variant("Editing")}]
+    observed: list[Json] = [{"ui": "Editing"}, {"ui": "Editing"}]
     path = write_trace(tmp_path / "cx.itf.json", steps, states, observed, "Settings.qnt", "test")
     assert load_steps(path) == steps
     doc = json.loads(path.read_text(encoding="utf-8"))
@@ -65,6 +67,6 @@ def test_written_trace_loads_back(tmp_path):
 
 
 def test_malformed_nondet_picks_is_a_value_error():
-    bad = {"states": [{"mbt::actionTaken": "init", "mbt::nondetPicks": {"r": "oops"}}]}
+    bad: Json = {"states": [{"mbt::actionTaken": "init", "mbt::nondetPicks": {"r": "oops"}}]}
     with pytest.raises(ValueError, match="ITF state 0: malformed mbt::nondetPicks"):
         steps_of(bad)
