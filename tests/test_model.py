@@ -1,7 +1,7 @@
 import pytest
 
 from trs.errors import QuintError
-from trs.model import observed_vars, resolve, run_model
+from trs.model import observed_vars, resolve, run_model, witnesses
 from trs.quint.ir import load_ir, module_of
 from trs.quint.itf import Step, generate_traces, load_steps
 from trs.quint.values import Variant, to_json
@@ -49,3 +49,14 @@ def test_generated_traces_are_reproducible_and_replayable(settings_spec, mod, tm
     steps = load_steps(a[0])
     assert steps[0].action == "init"
     assert run_model(settings_spec, mod, steps).invalid_at is None
+
+
+def test_run_model_evaluates_probes_after_every_step(settings_spec, mod):
+    steps = [INIT, Step("edit"), Step("save"), Step("respond", {"n": Variant("NetFail")}), Step("retry"),
+             Step("respond", {"n": Variant("NetOk")})]
+    run = run_model(settings_spec, mod, steps, probes=["Witness_RetrySaved"])
+    assert [p["Witness_RetrySaved"] for p in run.probes] == [False] * 5 + [True]
+
+
+def test_witnesses_are_the_witness_definitions(mod):
+    assert witnesses(mod) == ["Witness_RetrySaved"]

@@ -1,3 +1,4 @@
+import re
 import shlex
 
 import pytest
@@ -90,18 +91,19 @@ def test_value_and_key_errors_exit_two(tmp_path, monkeypatch, capsys):
 def test_conform_clean_adapter_exits_zero(settings_spec, settings_adapter, unguarded, capsys):
     cmd = shlex.join(settings_adapter())
     code = main(unguarded(["conform", str(settings_spec), "--adapter", cmd, "--seed", "7", "--traces", "5",
-                           "--max-steps", "6"]))
+                           "--max-steps", "10"]))
     out = capsys.readouterr().out
     assert code == 0
     assert out.startswith("seed: 7\n")
-    assert out.rstrip().endswith("0 mismatch(es)")
+    assert out.rstrip().endswith("0 finding(s)")
+    assert re.search(r"^coverage: Witness_RetrySaved [1-9]\d*/5 traces$", out, re.M)
 
 
 @pytest.mark.quint
 @needs_bwrap
 def test_conform_runs_the_adapter_in_bubblewrap_by_default(settings_spec, settings_adapter, capsys):
     code = main(["conform", str(settings_spec), "--adapter", shlex.join(settings_adapter()), "--seed", "7",
-                 "--traces", "2", "--max-steps", "4"])
+                 "--traces", "5", "--max-steps", "10"])
     assert code == 0
     assert "sandbox: bubblewrap" in capsys.readouterr().out
 
@@ -129,7 +131,7 @@ def test_conform_with_bwrap_that_cannot_start_exits_two(settings_spec, settings_
 def test_conform_says_when_the_sandbox_is_off(settings_spec, settings_adapter, monkeypatch, capsys):
     monkeypatch.setattr("trs.cli.sys.platform", "darwin")
     code = main(["conform", str(settings_spec), "--adapter", shlex.join(settings_adapter()),
-                 "--seed", "7", "--traces", "2", "--max-steps", "4"])
+                 "--seed", "7", "--traces", "5", "--max-steps", "10"])
     assert code == 0
     assert "sandbox: off (bubblewrap is Linux-only)" in capsys.readouterr().out
     code = main(["conform", str(settings_spec), "--adapter", shlex.join(settings_adapter()),
@@ -191,3 +193,14 @@ def test_conform_reports_nondeterminism_and_exits_one(settings_spec, settings_ad
                            "--max-steps", "4"]))
     assert code == 1
     assert "[nondeterministic]" in capsys.readouterr().out
+
+
+@pytest.mark.quint
+def test_conform_reports_an_unexercised_witness_and_exits_one(settings_spec, settings_adapter, unguarded, capsys):
+    cmd = shlex.join(settings_adapter())
+    code = main(unguarded(["conform", str(settings_spec), "--adapter", cmd, "--seed", "7", "--traces", "3",
+                           "--max-steps", "4"]))
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "coverage: Witness_RetrySaved 0/3 traces" in out
+    assert "[unexercised] Witness_RetrySaved" in out
