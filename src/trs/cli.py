@@ -66,9 +66,11 @@ def _conform(args: argparse.Namespace, mod: Module) -> int:
                 print("stateless: skipped (no decide / ALL_INPUTS)")
             if has_stateful(mod):
                 traces = generate_traces(args.spec, mod.name, args.traces, args.max_steps, seed, Path(tmp))
-                counterexamples, unstable = stateful_findings(args.spec, mod, adapter, traces)
-                found += unstable
-                for n, cx in enumerate(counterexamples, 1):
+                result = stateful_findings(args.spec, mod, adapter, traces)
+                for w, hits in sorted(result.reached.items()):
+                    print(f"coverage: {w} {hits}/{result.checked} traces")
+                found += result.unstable + result.unexercised()
+                for n, cx in enumerate(result.counterexamples, 1):
                     found.append(cx.finding())
                     if args.record:
                         path = write_trace(args.record / f"mismatch-{n}.itf.json", cx.steps, cx.model, cx.observed,
@@ -76,7 +78,7 @@ def _conform(args: argparse.Namespace, mod: Module) -> int:
                         print(f"recorded: {path}")
             else:
                 print("stateful: skipped (no state variable tagged @observe)")
-    return _report(found, "mismatch(es)")
+    return _report(found, "finding(s)")
 
 
 def _replay(args: argparse.Namespace, mod: Module) -> int:

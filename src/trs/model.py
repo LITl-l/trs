@@ -1,6 +1,7 @@
 """Replay steps on the model through the Quint REPL and project the observed state."""
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,10 @@ from trs.tags import parse_tags
 def observed_vars(mod: Module) -> list[str]:
     return sorted(d["name"] for d in mod.decls
                   if d.get("kind") == "var" and "observe" in parse_tags(d.get("doc") or ""))
+
+
+def witnesses(mod: Module) -> list[str]:
+    return sorted(d["name"] for d in mod.decls if d.get("kind") == "def" and d["name"].startswith("Witness_"))
 
 
 def _actions(mod: Module) -> dict[str, list[str]]:
@@ -44,18 +49,24 @@ def resolve(mod: Module, step: Step) -> str:
 class ModelRun:
     states: list[Any]          # projection (dict of Quint values) after each accepted step
     invalid_at: int | None     # index of the first step the model rejects
+    probes: list[dict[str, Any]] = field(default_factory=list)  # each probe's value after each accepted step
 
 
-def run_model(spec: Path, mod: Module, steps: list[Step], quint: str = "quint") -> ModelRun:
+def run_model(spec: Path, mod: Module, steps: list[Step], quint: str = "quint",
+              probes: Sequence[str] = ()) -> ModelRun:
     names = observed_vars(mod)
     projection = "{ " + ", ".join(f"{n}: {n}" for n in names) + " }"
+    stride = 2 + len(probes)
     exprs: list[str] = []
     for step in steps:
-        exprs += [resolve(mod, step), projection]
+        exprs += [resolve(mod, step), projection, *probes]
     out = evaluate(spec, mod.name, exprs, quint)
-    states: list[Any] = []
+    run = ModelRun([], None)
     for k in range(len(steps)):
-        if parse(out[2 * k]) is not True:
-            return ModelRun(states, k)
-        states.append(parse(out[2 * k + 1]))
-    return ModelRun(states, None)
+        at = stride * k
+        if parse(out[at]) is not True:
+            run.invalid_at = k
+            return run
+        run.states.append(parse(out[at + 1]))
+        run.probes.append({p: parse(out[at + 2 + j]) for j, p in enumerate(probes)})
+    return run

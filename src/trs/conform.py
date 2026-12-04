@@ -1,5 +1,6 @@
 """Conformance: compare the adapter's observations with the model, which stays the only oracle."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -7,7 +8,7 @@ from typing import Any
 from trs.adapter import Adapter, AdapterError
 from trs.check import Finding
 from trs.errors import QuintError
-from trs.model import ModelRun, observed_vars, run_model
+from trs.model import ModelRun, observed_vars, run_model, witnesses
 from trs.quint.ir import Module
 from trs.quint.itf import Step, load_steps
 from trs.quint.repl import evaluate
@@ -51,9 +52,10 @@ def _observe(adapter: Adapter, steps: list[Step]) -> list[Any]:
     return [adapter.step(s.action, _args(s)) for s in steps]
 
 
-def _compare(spec: Path, mod: Module, adapter: Adapter, steps: list[Step], quint: str) -> tuple[int | None, ModelRun, list]:
+def _compare(spec: Path, mod: Module, adapter: Adapter, steps: list[Step], quint: str,
+             probes: Sequence[str] = ()) -> tuple[int | None, ModelRun, list]:
     """First mismatching step index (None when all match or when the model rejects the steps)."""
-    run = run_model(spec, mod, steps, quint)
+    run = run_model(spec, mod, steps, quint, probes)
     if run.invalid_at is not None:
         return None, run, []
     observed = _observe(adapter, steps)
@@ -88,11 +90,17 @@ class Counterexample:
 
 def check_trace(spec: Path, mod: Module, adapter: Adapter, name: str, steps: list[Step],
                 quint: str = "quint") -> Counterexample | None:
-    k, run, _ = _compare(spec, mod, adapter, steps, quint)
+    return _check(spec, mod, adapter, name, steps, quint)[0]
+
+
+def _check(spec: Path, mod: Module, adapter: Adapter, name: str, steps: list[Step], quint: str,
+           probes: Sequence[str] = ()) -> tuple[Counterexample | None, ModelRun]:
+    """The shrunk counterexample, if any, and the model run over the whole trace (with probes)."""
+    k, full, _ = _compare(spec, mod, adapter, steps, quint, probes)
     if k is None:
-        if run.invalid_at is not None:
-            raise QuintError(f"{name}: the model rejects step {run.invalid_at + 1} of this trace")
-        return None
+        if full.invalid_at is not None:
+            raise QuintError(f"{name}: the model rejects step {full.invalid_at + 1} of this trace")
+        return None, full
     original, steps = len(steps), steps[: k + 1]
     changed = True
     while changed:
@@ -106,7 +114,7 @@ def check_trace(spec: Path, mod: Module, adapter: Adapter, name: str, steps: lis
     k, run, observed = _compare(spec, mod, adapter, steps, quint)
     if k is None or k != len(steps) - 1:
         raise Unreproducible(f"{name}: the mismatch did not reproduce on replay (is the adapter deterministic?)")
-    return Counterexample(name, original, steps, run.states[: k + 1], observed[: k + 1])
+    return Counterexample(name, original, steps, run.states[: k + 1], observed[: k + 1]), full
 
 
 def _nondeterminism(adapter: Adapter, name: str, steps: list[Step]) -> Finding | None:
@@ -118,22 +126,41 @@ def _nondeterminism(adapter: Adapter, name: str, steps: list[Step]) -> Finding |
     return None
 
 
+@dataclass
+class StatefulResult:
+    counterexamples: list[Counterexample]
+    unstable: list[Finding]   # traces whose replay after reset observed something else
+    reached: dict[str, int]   # Witness_* -> compared traces in which it held at some step
+    checked: int              # traces compared; unstable ones are not
+
+    def unexercised(self) -> list[Finding]:
+        # Witness_* only shows the spec can reach a path; the generated traces may still never take it,
+        # and then a clean conform says nothing about that path.
+        return [Finding("unexercised", w, f"held in none of the {self.checked} traces compared: "
+                        "conform checked nothing on this path (raise --traces or --max-steps)")
+                for w, n in sorted(self.reached.items()) if n == 0]
+
+
 def stateful_findings(spec: Path, mod: Module, adapter: Adapter, traces: list[Path],
-                      quint: str = "quint") -> tuple[list[Counterexample], list[Finding]]:
-    """Shrunk counterexamples, and the traces whose replay after reset observed something else."""
+                      quint: str = "quint") -> StatefulResult:
     found: dict[str, Counterexample] = {}
-    unstable: list[Finding] = []
+    probes = witnesses(mod)
+    result = StatefulResult([], [], dict.fromkeys(probes, 0), 0)
     for path in traces:
         name, steps = path.name.removesuffix(".itf.json"), load_steps(path)
         nd = _nondeterminism(adapter, name, steps)
         if nd is not None:  # shrinking assumes replay is deterministic
-            unstable.append(nd)
+            result.unstable.append(nd)
             continue
         try:
-            cx = check_trace(spec, mod, adapter, name, steps, quint)
+            cx, full = _check(spec, mod, adapter, name, steps, quint, probes)
         except Unreproducible:
-            unstable.append(Finding("nondeterministic", name, "the mismatch did not reproduce while shrinking"))
+            result.unstable.append(Finding("nondeterministic", name, "the mismatch did not reproduce while shrinking"))
             continue
+        result.checked += 1
+        for w in probes:
+            result.reached[w] += any(p[w] is True for p in full.probes)
         if cx is not None:
             found.setdefault(canonical([[s.action, _args(s)] for s in cx.steps]), cx)
-    return list(found.values()), unstable
+    result.counterexamples = list(found.values())
+    return result

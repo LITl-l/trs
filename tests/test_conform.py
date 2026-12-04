@@ -39,14 +39,15 @@ def test_fixture_has_observed_state(mod):
 def test_correct_adapter_follows_every_trace(settings_spec, mod, settings_adapter, tmp_path):
     traces = generate_traces(settings_spec, "Settings", 10, 10, 7, tmp_path)
     with Adapter(settings_adapter()) as ad:
-        cxs, unstable = stateful_findings(settings_spec, mod, ad, traces)
-    assert cxs == [] and unstable == []
+        r = stateful_findings(settings_spec, mod, ad, traces)
+    assert r.counterexamples == [] and r.unstable == []
 
 
 def test_lost_draft_shrinks_to_the_double_failure(settings_spec, mod, settings_adapter, tmp_path):
     traces = generate_traces(settings_spec, "Settings", 30, 12, 7, tmp_path)
     with Adapter(settings_adapter("drop-draft")) as ad:
-        found, unstable = stateful_findings(settings_spec, mod, ad, traces)
+        r = stateful_findings(settings_spec, mod, ad, traces)
+    found, unstable = r.counterexamples, r.unstable
     assert unstable == []
     assert found, "seed 7 must produce a trace with two failed saves"
     cx = found[0]
@@ -61,7 +62,8 @@ def test_lost_draft_shrinks_to_the_double_failure(settings_spec, mod, settings_a
 def test_integer_is_not_a_boolean(settings_spec, mod, settings_adapter, tmp_path):
     traces = generate_traces(settings_spec, "Settings", 30, 12, 7, tmp_path)
     with Adapter(settings_adapter("int-bools")) as ad:
-        found, unstable = stateful_findings(settings_spec, mod, ad, traces)
+        r = stateful_findings(settings_spec, mod, ad, traces)
+    found, unstable = r.counterexamples, r.unstable
     assert unstable == []
     assert found, "saved: 0 must not pass for saved: false"
     assert "false" in found[0].finding().detail
@@ -77,14 +79,14 @@ def test_order_dependent_answers_are_nondeterministic(settings_spec, mod, settin
 def test_state_leaking_across_reset_is_nondeterministic(settings_spec, mod, settings_adapter, tmp_path):
     traces = generate_traces(settings_spec, "Settings", 30, 12, 7, tmp_path)
     with Adapter(settings_adapter("leaky")) as ad:
-        _, unstable = stateful_findings(settings_spec, mod, ad, traces)
+        unstable = stateful_findings(settings_spec, mod, ad, traces).unstable
     assert unstable and {f.kind for f in unstable} == {"nondeterministic"}
 
 
 def test_shrink_that_stops_reproducing_is_nondeterminism(settings_spec, mod, monkeypatch, tmp_path):
     calls = []
 
-    def compare(spec, mod, adapter, steps, quint):  # mismatches once, then never again
+    def compare(spec, mod, adapter, steps, quint, probes=()):  # mismatches once, then never again
         calls.append(len(steps))
         return (len(steps) - 1 if len(calls) == 1 else None), None, []
 
@@ -92,9 +94,32 @@ def test_shrink_that_stops_reproducing_is_nondeterminism(settings_spec, mod, mon
     monkeypatch.setattr("trs.conform._compare", compare)
     monkeypatch.setattr("trs.conform._nondeterminism", lambda *a: None)
     monkeypatch.setattr("trs.conform.load_steps", lambda p: [object()] * 3)
-    cxs, unstable = stateful_findings(settings_spec, mod, None, [trace])
+    r = stateful_findings(settings_spec, mod, None, [trace])
+    cxs, unstable = r.counterexamples, r.unstable
+    assert r.checked == 0  # a trace that did not reproduce counts as not compared
     assert cxs == []
     assert [(f.kind, f.subject) for f in unstable] == [("nondeterministic", "t0")]
     with pytest.raises(Unreproducible):
         calls.clear()
         check_trace(settings_spec, mod, None, "t0", [object()] * 3)
+
+
+def test_witnesses_are_counted_per_trace(settings_spec, mod, settings_adapter, tmp_path):
+    traces = generate_traces(settings_spec, "Settings", 30, 12, 7, tmp_path)
+    with Adapter(settings_adapter()) as ad:
+        r = stateful_findings(settings_spec, mod, ad, traces)
+    assert r.checked == 30
+    assert 0 < r.reached["Witness_RetrySaved"] <= 30
+    assert r.unexercised() == []
+
+
+def test_witness_deeper_than_the_traces_is_unexercised(settings_spec, mod, settings_adapter, tmp_path):
+    # Witness_RetrySaved needs init + edit, save, respond, retry, respond: 4 steps after init cannot reach it.
+    traces = generate_traces(settings_spec, "Settings", 10, 4, 7, tmp_path)
+    with Adapter(settings_adapter()) as ad:
+        r = stateful_findings(settings_spec, mod, ad, traces)
+    assert r.counterexamples == [] and r.unstable == []
+    assert r.reached == {"Witness_RetrySaved": 0}
+    [f] = r.unexercised()
+    assert (f.kind, f.subject) == ("unexercised", "Witness_RetrySaved")
+    assert "10 traces" in f.detail
