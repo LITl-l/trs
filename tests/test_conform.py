@@ -1,10 +1,13 @@
+from typing import cast
+
 import pytest
 
 from trs.adapter import Adapter
 from trs.conform import (Unreproducible, check_trace, has_stateful, has_stateless, stateful_findings,
                         stateless_findings)
 from trs.quint.ir import load_ir, module_of
-from trs.quint.itf import generate_traces
+from trs.quint.itf import Step, generate_traces
+from trs.jsondata import obj
 from trs.quint.values import Variant, to_json
 
 pytestmark = pytest.mark.quint
@@ -53,8 +56,8 @@ def test_lost_draft_shrinks_to_the_double_failure(settings_spec, mod, settings_a
     cx = found[0]
     assert [s.action for s in cx.steps] == ["init", "edit", "save", "respond", "retry", "respond"]
     assert [cx.steps[3].picks["n"], cx.steps[5].picks["n"]] == [Variant("NetFail"), Variant("NetFail")]
-    assert to_json(cx.model[-1])["draft"] == "Edited"
-    assert cx.observed[-1]["draft"] == "Empty"
+    assert cx.model[-1]["draft"] == Variant("Edited")
+    assert obj(cx.observed[-1])["draft"] == "Empty"
     f = cx.finding()
     assert f.kind == "mismatch" and "step 6 respond" in f.subject and "shrunk from" in f.detail
 
@@ -93,15 +96,17 @@ def test_shrink_that_stops_reproducing_is_nondeterminism(settings_spec, mod, mon
     trace = tmp_path / "t0.itf.json"
     monkeypatch.setattr("trs.conform._compare", compare)
     monkeypatch.setattr("trs.conform._nondeterminism", lambda *a: None)
-    monkeypatch.setattr("trs.conform.load_steps", lambda p: [object()] * 3)
-    r = stateful_findings(settings_spec, mod, None, [trace])
+    steps = [Step("init")] * 3
+    no_adapter = cast(Adapter, None)  # never used: _compare and _nondeterminism are patched
+    monkeypatch.setattr("trs.conform.load_steps", lambda p: steps)
+    r = stateful_findings(settings_spec, mod, no_adapter, [trace])
     cxs, unstable = r.counterexamples, r.unstable
     assert r.checked == 0  # a trace that did not reproduce counts as not compared
     assert cxs == []
     assert [(f.kind, f.subject) for f in unstable] == [("nondeterministic", "t0")]
     with pytest.raises(Unreproducible):
         calls.clear()
-        check_trace(settings_spec, mod, None, "t0", [object()] * 3)
+        check_trace(settings_spec, mod, no_adapter, "t0", steps)
 
 
 def test_witnesses_are_counted_per_trace(settings_spec, mod, settings_adapter, tmp_path):

@@ -27,9 +27,9 @@ def test_input_factors_map_fields_to_types(mod):
 
 
 def test_refs_follow_calls(mod):
-    assert refs(mod, mod.defs["Inv_KeepDraftOnError"]) == {"st.ui", "st.draft"}
+    assert refs(mod, mod.defs["Inv_KeepDraftOnError"].node) == {"st.ui", "st.draft"}
     # R01 reaches the factors only through decide -> pre/post
-    assert refs(mod, mod.defs["R01"]) == {"in.role", "in.net"}
+    assert refs(mod, mod.defs["R01"].node) == {"in.role", "in.net"}
 
 
 def test_match_branches_of_pre(mod):

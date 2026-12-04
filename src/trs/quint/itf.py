@@ -5,36 +5,36 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from trs.errors import QuintError
-from trs.quint.values import QMap, QSet, Variant
+from trs.jsondata import Json, JsonObject, ShapeError, arr, at, obj, text
+from trs.quint.values import QMap, QSet, Value, Variant
 
-_UNIT = {"#tup": []}
+_UNIT: Json = {"#tup": []}
 
 
-def decode(v: Any) -> Any:
+def decode(v: Json) -> Value:
     if isinstance(v, (bool, str, int)):
         return v
     if isinstance(v, list):
         return [decode(x) for x in v]
     if isinstance(v, dict):
         if "#bigint" in v:
-            return int(v["#bigint"])
+            return int(text(v, "#bigint"))
         if "#tup" in v:
-            return tuple(decode(x) for x in v["#tup"])
+            return tuple(decode(x) for x in arr(v, "#tup"))
         if "#set" in v:
-            return QSet([decode(x) for x in v["#set"]])
+            return QSet([decode(x) for x in arr(v, "#set")])
         if "#map" in v:
-            return QMap([(decode(k), decode(x)) for k, x in v["#map"]])
+            return QMap([(decode(at(kv, 0)), decode(at(kv, 1))) for kv in arr(v, "#map")])
         # A record whose only fields are `tag` and `value` would be read as a variant; specs avoid that shape.
         if set(v) == {"tag", "value"}:
-            return Variant(v["tag"], None if v["value"] == _UNIT else decode(v["value"]))
+            return Variant(text(v, "tag"), None if v["value"] == _UNIT else decode(v["value"]))
         return {k: decode(x) for k, x in v.items()}
     raise ValueError(f"not an ITF value: {v!r}")
 
 
-def encode(v: Any) -> Any:
+def encode(v: Value) -> Json:
     if isinstance(v, (bool, str)):
         return v
     if isinstance(v, int):
@@ -57,21 +57,21 @@ def encode(v: Any) -> Any:
 @dataclass
 class Step:
     action: str
-    picks: dict[str, Any] = field(default_factory=dict)
+    picks: dict[str, Value] = field(default_factory=dict)
 
 
-def steps_of(trace: dict) -> list[Step]:
+def steps_of(trace: Json) -> list[Step]:
     steps = []
-    for n, state in enumerate(trace["states"]):
+    for n, state in enumerate(arr(trace, "states")):
+        o = obj(state)
+        for key in ("mbt::actionTaken", "mbt::nondetPicks"):
+            if key not in o:
+                raise ValueError(f"ITF state {n} has no {key} (traces must come from `quint run --mbt`)")
         try:
-            action, picks = state["mbt::actionTaken"], state["mbt::nondetPicks"]
-        except KeyError as e:
-            raise ValueError(f"ITF state {n} has no {e.args[0]} (traces must come from `quint run --mbt`)") from None
-        try:
-            made = {k: decode(p["value"]) for k, p in picks.items() if p["tag"] == "Some"}
-        except (TypeError, KeyError, AttributeError):
+            made = {k: decode(at(p, "value")) for k, p in obj(o, "mbt::nondetPicks").items() if at(p, "tag") == "Some"}
+        except ShapeError:
             raise ValueError(f"ITF state {n}: malformed mbt::nondetPicks") from None
-        steps.append(Step(action, made))
+        steps.append(Step(text(o, "mbt::actionTaken"), made))
     return steps
 
 
@@ -79,12 +79,13 @@ def load_steps(path: Path) -> list[Step]:
     return steps_of(json.loads(path.read_text(encoding="utf-8")))
 
 
-def write_trace(path: Path, steps: list[Step], states: list[dict], observed: list[Any], source: str, note: str) -> Path:
+def write_trace(path: Path, steps: list[Step], states: list[dict[str, Value]], observed: list[Json],
+                source: str, note: str) -> Path:
     """Save steps as ITF that `load_steps` reads back. `states`: model projections; `observed`: adapter JSON."""
     names = list(states[0]) if states else []
-    doc = {
+    doc: JsonObject = {
         "#meta": {"format": "ITF", "source": source, "description": note},
-        "vars": names + ["mbt::actionTaken", "mbt::nondetPicks", "trs::observed"],
+        "vars": [*names, "mbt::actionTaken", "mbt::nondetPicks", "trs::observed"],
         "states": [
             {
                 "#meta": {"index": i},

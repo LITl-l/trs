@@ -26,22 +26,22 @@ def build_matrix(mod: Module, max_refs: int = 4) -> Matrix:
     tags = {name: parse_tags(doc) for name, doc in docs(mod).items()}
     factors = input_factors(mod)
     columns = [f"in.{f}" for f in sorted(factors)] + [f"st.{v}" for v in sorted(mod.vars)]
-    memo: dict = {}
+    memo: dict[str, frozenset[str]] = {}
 
     rows: list[tuple[str, frozenset[str]]] = []
     for which in ("pre", "post"):
         if which in mod.defs:
             rows += [(f"{which}:{ctor}", refs(mod, body, memo)) for ctor, body in match_branches(mod.defs[which])]
     for d in mod.decls:
-        name = d.get("name", "")
-        if d.get("kind") != "def":
+        name = d.name
+        if d.kind != "def":
             continue
-        is_rule = d.get("qualifier") in ("pureval", "val") and "rule" in tags.get(name, {})
+        is_rule = d.qualifier in ("pureval", "val") and "rule" in tags.get(name, {})
         if name.startswith(("Inv_", "Witness_")) or is_rule:
-            rows.append((name, refs(mod, d, memo)))
+            rows.append((name, refs(mod, d.node, memo)))
 
-    used = frozenset().union(*(r for _, r in rows))
-    warnings = []
+    used = frozenset[str]().union(*(r for _, r in rows))
+    warnings: list[str] = []
     for field, typename in sorted(factors.items()):
         if f"in.{field}" not in used and "coverage" not in tags.get(typename or "", {}):
             warnings.append(
