@@ -42,7 +42,7 @@ for line in sys.stdin:
         elif action == "respond":
             result = decide({"role": state["role"], "op": state["op"], "net": args["n"]})
             if result == "Saved":
-                state.update(ui="Done", saved=True)
+                state.update(ui="Done", saved="retry-loses-save" not in BUGS or fails == 0)
             elif result == "KeptWithError":
                 state["ui"] = "ErrorShown"
                 fails += 1

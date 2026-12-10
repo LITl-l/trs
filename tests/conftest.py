@@ -34,7 +34,8 @@ ADAPTERS = Path(__file__).parent / "adapters"
 
 @pytest.fixture
 def settings_adapter() -> Callable[..., list[str]]:
-    """Command line of the reference adapter, with optional bugs (`drop-draft`, `viewer-saves`, `int-bools`, `flaky`, `leaky`)."""
+    """Command line of the reference adapter, with optional bugs (`drop-draft`, `viewer-saves`, `int-bools`, `flaky`, `leaky`,
+    `retry-loses-save`)."""
     def _cmd(*bugs: str) -> list[str]:
         return [sys.executable, str(ADAPTERS / "settings.py"), *bugs]
 
