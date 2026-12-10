@@ -18,6 +18,10 @@ def observed_vars(mod: Module) -> list[str]:
                   if d.get("kind") == "var" and "observe" in parse_tags(d.get("doc") or ""))
 
 
+def state_vars(mod: Module) -> list[str]:
+    return sorted(d["name"] for d in mod.decls if d.get("kind") == "var")
+
+
 def witnesses(mod: Module) -> list[str]:
     return sorted(d["name"] for d in mod.decls if d.get("kind") == "def" and d["name"].startswith("Witness_"))
 
