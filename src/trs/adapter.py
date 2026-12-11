@@ -4,7 +4,9 @@ import json
 import os
 import select
 import subprocess
-from typing import Any
+from typing import IO
+
+from trs.jsondata import Json, JsonObject
 
 
 class AdapterError(Exception):
@@ -12,7 +14,7 @@ class AdapterError(Exception):
 
 
 class Adapter:
-    def __init__(self, cmd: list[str], timeout: float = 10.0):
+    def __init__(self, cmd: list[str], timeout: float = 10.0) -> None:
         if not cmd:
             raise AdapterError("empty adapter command")
         self.cmd, self.timeout = cmd, timeout
@@ -21,17 +23,21 @@ class Adapter:
             self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
         except OSError as e:
             raise AdapterError(f"cannot start adapter {cmd!r}: {e}") from None
+        if self.proc.stdin is None or self.proc.stdout is None:  # PIPE always gives both; the stubs cannot say so
+            raise AdapterError(f"cannot open pipes to adapter {cmd!r}")
+        self._stdin: IO[bytes] = self.proc.stdin
+        self._stdout: IO[bytes] = self.proc.stdout
         self._buf = b""
 
     def __enter__(self) -> "Adapter":
         return self
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(self, *exc: object) -> None:
         self.close()
 
     def close(self) -> None:
         try:
-            self.proc.stdin.close()  # EOF tells a well-behaved adapter to exit
+            self._stdin.close()  # EOF tells a well-behaved adapter to exit
         except BrokenPipeError:
             pass
         try:
@@ -39,10 +45,10 @@ class Adapter:
         except subprocess.TimeoutExpired:
             self.proc.kill()
             self.proc.wait()
-        self.proc.stdout.close()
+        self._stdout.close()
 
     def _readline(self) -> bytes:
-        fd = self.proc.stdout.fileno()
+        fd = self._stdout.fileno()
         while b"\n" not in self._buf:
             ready, _, _ = select.select([fd], [], [], self.timeout)
             if not ready:
@@ -54,15 +60,15 @@ class Adapter:
         line, _, self._buf = self._buf.partition(b"\n")
         return line
 
-    def request(self, msg: dict) -> dict:
+    def request(self, msg: JsonObject) -> JsonObject:
         try:
-            self.proc.stdin.write((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
-            self.proc.stdin.flush()
+            self._stdin.write((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
+            self._stdin.flush()
         except BrokenPipeError:
             raise AdapterError(f"adapter exited (code {self.proc.poll()}) before reading {msg['type']!r}") from None
         raw = self._readline()
         try:
-            reply = json.loads(raw)
+            reply: Json = json.loads(raw)
         except json.JSONDecodeError:
             raise AdapterError(f"adapter sent a line that is not JSON: {raw[:200]!r}") from None
         if not isinstance(reply, dict):
@@ -72,7 +78,7 @@ class Adapter:
         return reply
 
     @staticmethod
-    def _observation(reply: dict) -> Any:
+    def _observation(reply: JsonObject) -> Json:
         if "observation" not in reply:
             raise AdapterError(f"adapter reply has no observation: {reply}")
         return reply["observation"]
@@ -80,8 +86,8 @@ class Adapter:
     def reset(self) -> None:
         self.request({"type": "reset"})
 
-    def step(self, action: str, args: dict) -> Any:
+    def step(self, action: str, args: JsonObject) -> Json:
         return self._observation(self.request({"type": "step", "action": action, "args": args}))
 
-    def case(self, input: Any) -> Any:
+    def case(self, input: Json) -> Json:
         return self._observation(self.request({"type": "case", "input": input}))

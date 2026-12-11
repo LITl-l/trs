@@ -145,9 +145,11 @@ Linux では、アダプタを bubblewrap の中で起動する (`sandbox: bubbl
 
 ```sh
 nix develop -c pytest -q   # 全テスト (quint が要るものを含む)
+nix develop -c ty check    # 型
+nix develop -c ruff check  # src/ の注釈: Any と注釈のない引数・戻り値を禁止する
 ```
 
-Nix のビルドは `-m "not quint"` のテストだけを走らせる。
+Nix のビルドは `-m "not quint"` のテストだけを走らせる。`nix flake check` は、ビルドに加えて ty と ruff も走らせる。
 
 `.github/workflows/ci.yml` は、PR ごとに `nix flake check`、全テスト、サンドボックス下の `conform` を走らせる。`mutation.yml` は、参照実装の変異を週 1 回走らせる。
 

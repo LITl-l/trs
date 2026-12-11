@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "trs"
 version = "0.1.0"
 description = "TRS: design and conformance checks for human-owned behaviour specs written in Quint"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = []
@@ -21,3 +21,13 @@ where = ["src"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 markers = ["quint: needs the quint CLI (and Apalache for verify)"]
+
+[tool.ty.rules]
+missing-type-argument = "error"
+
+[tool.ruff.lint]
+select = ["ANN"]
+
+[tool.ruff.lint.per-file-ignores]
+# Test functions return None by convention; their parameters are pytest fixtures.
+"tests/**" = ["ANN"]

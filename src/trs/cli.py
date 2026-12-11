@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 from trs import __version__
@@ -25,7 +26,7 @@ def _report(found: list[Finding], noun: str) -> int:
     return 1 if found else 0
 
 
-def _adapter_cmd(args: argparse.Namespace, hide_dirs: list[Path] = (), hide_files: list[Path] = ()) -> list[str]:
+def _adapter_cmd(args: argparse.Namespace, hide_dirs: Sequence[Path] = (), hide_files: Sequence[Path] = ()) -> list[str]:
     cmd = shlex.split(args.adapter)
     if not cmd:
         raise AdapterError("empty adapter command")
