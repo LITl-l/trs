@@ -1,19 +1,20 @@
 """Reference adapter for tests/fixtures/Settings.qnt. Bugs to inject are passed as arguments."""
 
 import json
+from typing import Any
 import sys
 
 BUGS = set(sys.argv[1:])
 OBSERVED = ("ui", "draft", "saved")
 
 
-def decide(i: dict) -> str:
+def decide(i: dict[str, Any]) -> str:
     if i["role"] == "Viewer":
         return "Saved" if "viewer-saves" in BUGS else "Rejected"
     return "Saved" if i["net"] == "NetOk" else "KeptWithError"
 
 
-state: dict = {}
+state: dict[str, Any] = {}  # JSON off the wire, held as an adapter in any language would
 fails = 0
 viewer_calls = 0
 for line in sys.stdin:

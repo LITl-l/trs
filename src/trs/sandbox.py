@@ -7,6 +7,7 @@ testing of the implementation catches instead.
 
 import os
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 ORACLE_GLOBS = ("*.qnt", "*.itf.json")
@@ -21,7 +22,7 @@ def usable(bwrap: str) -> bool:
         return False
 
 
-def wrap(bwrap: str, cmd: list[str], spec: Path, hide_dirs=(), hide_files=()) -> list[str]:
+def wrap(bwrap: str, cmd: list[str], spec: Path, hide_dirs: Sequence[Path] = (), hide_files: Sequence[Path] = ()) -> list[str]:
     root = spec.resolve().parent
     files = {p.resolve() for g in ORACLE_GLOBS for p in root.rglob(g) if p.is_file()}
     files |= {spec.resolve(), *(p for p in (Path(f).resolve() for f in hide_files) if p.exists())}  # bwrap would create a missing target

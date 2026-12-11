@@ -3,20 +3,26 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from trs.adapter import Adapter, AdapterError
 from trs.check import Finding
 from trs.errors import QuintError
+from trs.jsondata import Json, JsonObject
 from trs.model import ModelRun, observed_vars, run_model, witnesses
 from trs.quint.ir import Module
 from trs.quint.itf import Step, load_steps, search_trace
 from trs.quint.repl import evaluate
-from trs.quint.values import QSet, canonical, parse, to_json
+from trs.quint.values import QSet, Value, canonical, parse, render, to_json
 
 
 def has_stateless(mod: Module) -> bool:
     return "decide" in mod.defs and "ALL_INPUTS" in mod.defs
+
+
+def _case(pair: Value) -> tuple[Value, Value]:
+    if not (isinstance(pair, tuple) and len(pair) == 2):
+        raise QuintError(f"ALL_INPUTS.map(i => (i, decide(i))) holds a non-pair: {render(pair)[:200]}")
+    return pair[0], pair[1]
 
 
 def stateless_findings(spec: Path, mod: Module, adapter: Adapter, quint: str = "quint") -> list[Finding]:
@@ -25,11 +31,11 @@ def stateless_findings(spec: Path, mod: Module, adapter: Adapter, quint: str = "
     pairs = parse(text)
     if not isinstance(pairs, QSet):
         raise QuintError(f"ALL_INPUTS.map(i => (i, decide(i))) is not a set: {text[:200]}")
-    cases = sorted(((to_json(i), to_json(r)) for i, r in pairs.items), key=lambda p: canonical(p[0]))
+    cases = sorted(((to_json(i), to_json(r)) for i, r in map(_case, pairs.items)), key=lambda c: canonical(c[0]))
     first = [adapter.case(inp) for inp, _ in cases]
     # The second pass runs in the other order: an answer must not depend on what was asked before.
     second = [adapter.case(inp) for inp, _ in reversed(cases)][::-1]
-    found = []
+    found: list[Finding] = []
     for (inp, expected), a, b in zip(cases, first, second):
         where = f"case {canonical(inp)}"
         if canonical(a) != canonical(b):
@@ -43,17 +49,17 @@ def has_stateful(mod: Module) -> bool:
     return bool(observed_vars(mod))
 
 
-def _args(step: Step) -> dict:
+def _args(step: Step) -> JsonObject:
     return {k: to_json(v) for k, v in step.picks.items()}
 
 
-def _observe(adapter: Adapter, steps: list[Step]) -> list[Any]:
+def _observe(adapter: Adapter, steps: list[Step]) -> list[Json]:
     adapter.reset()
     return [adapter.step(s.action, _args(s)) for s in steps]
 
 
 def _compare(spec: Path, mod: Module, adapter: Adapter, steps: list[Step], quint: str,
-             probes: Sequence[str] = ()) -> tuple[int | None, ModelRun, list]:
+             probes: Sequence[str] = ()) -> tuple[int | None, ModelRun, list[Json]]:
     """First mismatching step index (None when all match or when the model rejects the steps)."""
     run = run_model(spec, mod, steps, quint, probes)
     if run.invalid_at is not None:
@@ -74,8 +80,8 @@ class Counterexample:
     trace: str
     original_len: int
     steps: list[Step]
-    model: list[Any]      # model projection after each step (Quint values)
-    observed: list[Any]   # adapter observation after each step (JSON)
+    model: list[dict[str, Value]]  # model projection after each step
+    observed: list[Json]           # adapter observation after each step
 
     def finding(self) -> Finding:
         k = len(self.steps) - 1
