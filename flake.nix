@@ -7,6 +7,12 @@
     let
       systems = [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
       forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      # Only what the build and the lint need: keeps .jj/, result links and plans out of the store.
+      source = nixpkgs.lib.fileset.toSource {
+        root = ./.;
+        fileset = nixpkgs.lib.fileset.unions [ ./LICENSE ./pyproject.toml ./src ./tests ];
+      };
+      testPython = pkgs: pkgs.python3.withPackages (ps: [ ps.pytest ]);
     in
     {
       packages = forAll (pkgs: rec {
@@ -14,11 +20,7 @@
           pname = "trs";
           version = "0.1.0";
           pyproject = true;
-          # Only what the build needs: keeps .jj/, result links and plans out of the store.
-          src = pkgs.lib.fileset.toSource {
-            root = ./.;
-            fileset = pkgs.lib.fileset.unions [ ./LICENSE ./pyproject.toml ./src ./tests ];
-          };
+          src = source;
           build-system = [ pkgs.python3Packages.setuptools ];
           makeWrapperArgs = [ "--prefix" "PATH" ":" (pkgs.lib.makeBinPath ([ pkgs.quint ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.bubblewrap ])) ];
           nativeCheckInputs = [ pkgs.python3Packages.pytestCheckHook ];
@@ -47,7 +49,7 @@
 
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
-          packages = [ (pkgs.python3.withPackages (ps: [ ps.pytest ])) pkgs.quint ]
+          packages = [ (testPython pkgs) pkgs.quint pkgs.ty pkgs.ruff ]
             ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.bubblewrap ];
         };
         mutation = pkgs.mkShell {
@@ -60,6 +62,13 @@
       checks = forAll (pkgs: {
         trs = self.packages.${pkgs.stdenv.hostPlatform.system}.trs;
         universalmutator = self.packages.${pkgs.stdenv.hostPlatform.system}.universalmutator;
+        # Types, and no Any or unannotated signature in src/ (pyproject.toml: [tool.ty], [tool.ruff]).
+        lint = pkgs.runCommand "trs-lint" { nativeBuildInputs = [ pkgs.ty pkgs.ruff ]; } ''
+          cd ${source}
+          ty check --python ${testPython pkgs}
+          ruff check --no-cache
+          touch $out
+        '';
       });
     };
 }

@@ -31,7 +31,7 @@ def test_resolve_maps_steps_to_calls(mod):
 def test_run_model_projects_after_every_step(settings_spec, mod):
     run = run_model(settings_spec, mod, [INIT, Step("edit"), Step("save"), Step("respond", {"n": Variant("NetFail")})])
     assert run.invalid_at is None
-    assert [to_json(s)["ui"] for s in run.states] == ["Editing", "Editing", "Saving", "ErrorShown"]
+    assert [to_json(s["ui"]) for s in run.states] == ["Editing", "Editing", "Saving", "ErrorShown"]
     assert to_json(run.states[-1]) == {"draft": "Edited", "saved": False, "ui": "ErrorShown"}
 
 
