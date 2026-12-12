@@ -1,7 +1,7 @@
 """Conformance: compare the adapter's observations with the model, which stays the only oracle."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from trs.adapter import Adapter, AdapterError
@@ -10,7 +10,7 @@ from trs.errors import QuintError
 from trs.jsondata import Json, JsonObject
 from trs.model import ModelRun, observed_vars, run_model, witnesses
 from trs.quint.ir import Module
-from trs.quint.itf import Step, load_steps
+from trs.quint.itf import Step, load_steps, search_trace
 from trs.quint.repl import evaluate
 from trs.quint.values import QSet, Value, canonical, parse, render, to_json
 
@@ -132,26 +132,47 @@ def _nondeterminism(adapter: Adapter, name: str, steps: list[Step]) -> Finding |
     return None
 
 
+def _key(cx: Counterexample) -> str:
+    return canonical([[s.action, _args(s)] for s in cx.steps])
+
+
 @dataclass
 class StatefulResult:
     counterexamples: list[Counterexample]
     unstable: list[Finding]   # traces whose replay after reset observed something else
     reached: dict[str, int]   # Witness_* -> compared traces in which it held at some step
     checked: int              # traces compared; unstable ones are not
+    searched: int = 0         # model samples spent per unreached Witness_* (0: no search ran)
+    found: dict[str, Path] = field(default_factory=dict)  # Witness_* -> the searched trace that reached it
+    uncompared: dict[str, Path] = field(default_factory=dict)  # Witness_* -> searched trace that did not count
 
     def unexercised(self) -> list[Finding]:
         # Witness_* only shows the spec can reach a path; the generated traces may still never take it,
         # and then a clean conform says nothing about that path.
-        return [Finding("unexercised", w, f"held in none of the {self.checked} traces compared: "
-                        "conform checked nothing on this path (raise --traces or --max-steps)")
-                for w, n in sorted(self.reached.items()) if n == 0]
+        out = []
+        for w, n in sorted(self.reached.items()):
+            if n:
+                continue
+            if w in self.uncompared:
+                why = f"; the trace searched for it ({self.uncompared[w].name}) did not count (see other findings)"
+                fix = "fix the adapter"
+            elif self.searched:
+                why = f" and {self.searched} model samples found no trace to it"
+                fix = "raise --max-steps or --search-samples"
+            else:
+                why, fix = "", "raise --traces or --max-steps"
+            out.append(Finding("unexercised", w, f"held in none of the {self.checked} traces compared{why}: "
+                               f"conform checked nothing on this path ({fix})"))
+        return out
 
 
 def stateful_findings(spec: Path, mod: Module, adapter: Adapter, traces: list[Path],
-                      quint: str = "quint") -> StatefulResult:
-    found: dict[str, Counterexample] = {}
+                      quint: str = "quint", result: StatefulResult | None = None) -> StatefulResult:
+    """Compare each trace; with `result`, add to it (counterexamples stay unique by their steps)."""
     probes = witnesses(mod)
-    result = StatefulResult([], [], dict.fromkeys(probes, 0), 0)
+    if result is None:
+        result = StatefulResult([], [], dict.fromkeys(probes, 0), 0)
+    seen = {_key(cx) for cx in result.counterexamples}
     for path in traces:
         name, steps = path.name.removesuffix(".itf.json"), load_steps(path)
         nd = _nondeterminism(adapter, name, steps)
@@ -166,7 +187,32 @@ def stateful_findings(spec: Path, mod: Module, adapter: Adapter, traces: list[Pa
         result.checked += 1
         for w in probes:
             result.reached[w] += any(p[w] is True for p in full.probes)
-        if cx is not None:
-            found.setdefault(canonical([[s.action, _args(s)] for s in cx.steps]), cx)
-    result.counterexamples = list(found.values())
+        if cx is not None and _key(cx) not in seen:
+            seen.add(_key(cx))
+            result.counterexamples.append(cx)
+    return result
+
+
+def search_unreached(spec: Path, mod: Module, adapter: Adapter, result: StatefulResult, samples: int,
+                     max_steps: int, seed: int, outdir: Path, quint: str = "quint") -> StatefulResult:
+    """For each Witness_* no trace reached, search the model for a trace that does and compare it too.
+
+    Random traces seldom take a deep path; the model can try many more runs than the adapter could
+    replay. The trace counts as reaching the witness only if replaying it on the model shows the
+    witness holding, as for every other trace: what Quint reports is not taken on trust.
+    """
+    if samples <= 0:
+        return result
+    result.searched = samples
+    for w in sorted(result.reached):
+        if result.reached[w]:  # never searched, or reached by a trace searched for an earlier witness
+            continue
+        path = search_trace(spec, mod.name, w, samples, max_steps, seed, outdir / f"search-{w}.itf.json", quint)
+        if path is None:
+            continue
+        stateful_findings(spec, mod, adapter, [path], quint, result)
+        if result.reached[w]:
+            result.found[w] = path
+        else:  # nondeterministic on replay, or the witness did not hold when the model replayed it
+            result.uncompared[w] = path
     return result

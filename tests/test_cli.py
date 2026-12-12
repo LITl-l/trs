@@ -203,4 +203,28 @@ def test_conform_reports_an_unexercised_witness_and_exits_one(settings_spec, set
     out = capsys.readouterr().out
     assert code == 1
     assert "coverage: Witness_RetrySaved 0/3 traces" in out
+    assert "search: Witness_RetrySaved not reached in 10000 model samples" in out
     assert "[unexercised] Witness_RetrySaved" in out
+
+
+@pytest.mark.quint
+def test_conform_searches_for_the_witness_the_traces_missed(settings_spec, settings_adapter, unguarded, capsys):
+    cmd = shlex.join(settings_adapter())
+    code = main(unguarded(["conform", str(settings_spec), "--adapter", cmd, "--seed", "7", "--traces", "3",
+                           "--max-steps", "10"]))
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "coverage: Witness_RetrySaved 0/3 traces" in out
+    assert re.search(r"^search: Witness_RetrySaved reached by a \d+-step trace, "
+                     r"compared as search-Witness_RetrySaved\.itf\.json$", out, re.M)
+
+
+@pytest.mark.quint
+def test_conform_without_search_reports_the_witness_unexercised(settings_spec, settings_adapter, unguarded, capsys):
+    cmd = shlex.join(settings_adapter())
+    code = main(unguarded(["conform", str(settings_spec), "--adapter", cmd, "--seed", "7", "--traces", "3",
+                           "--max-steps", "10", "--search-samples", "0"]))
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "search:" not in out
+    assert "[unexercised] Witness_RetrySaved" in out and "raise --traces or --max-steps" in out
