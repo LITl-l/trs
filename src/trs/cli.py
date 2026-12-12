@@ -11,7 +11,8 @@ from pathlib import Path
 from trs import __version__
 from trs.adapter import Adapter, AdapterError
 from trs.check import Finding, dynamic_findings, static_findings
-from trs.conform import Unreproducible, check_trace, has_stateful, has_stateless, stateful_findings, stateless_findings
+from trs.conform import (Unreproducible, check_trace, has_stateful, has_stateless, search_unreached, stateful_findings,
+                         stateless_findings)
 from trs.errors import QuintError
 from trs.matrix import build_matrix
 from trs.quint.ir import Module, load_ir, module_of
@@ -70,6 +71,19 @@ def _conform(args: argparse.Namespace, mod: Module) -> int:
                 result = stateful_findings(args.spec, mod, adapter, traces)
                 for w, hits in sorted(result.reached.items()):
                     print(f"coverage: {w} {hits}/{result.checked} traces")
+                unreached = [w for w, hits in sorted(result.reached.items()) if hits == 0]
+                search_unreached(args.spec, mod, adapter, result, args.search_samples, args.max_steps, seed,
+                                 Path(tmp) / "search")
+                for w in unreached if args.search_samples > 0 else []:
+                    if w in result.found:
+                        n = len(load_steps(result.found[w]))
+                        print(f"search: {w} reached by a {n}-step trace, compared as {result.found[w].name}")
+                    elif w in result.uncompared:
+                        print(f"search: {w} found {result.uncompared[w].name}, which did not count")
+                    elif result.reached[w]:
+                        print(f"search: {w} reached by a trace searched for another witness")
+                    else:
+                        print(f"search: {w} not reached in {args.search_samples} model samples")
                 found += result.unstable + result.unexercised()
                 for n, cx in enumerate(result.counterexamples, 1):
                     found.append(cx.finding())
@@ -118,6 +132,8 @@ def main(argv: list[str] | None = None) -> int:
     conform.add_argument("--traces", type=int, default=20, help="number of generated traces")
     conform.add_argument("--max-steps", type=int, default=10, help="maximum steps per trace")
     conform.add_argument("--seed", type=int, help="seed for trace generation (default: random, printed)")
+    conform.add_argument("--search-samples", type=int, default=10000,
+                         help="model runs per Witness_* no trace reached, searching for one that does (0: no search)")
     conform.add_argument("--record", type=Path, help="directory for shrunk counterexamples (ITF)")
     conform.add_argument("--no-sandbox", action="store_true",
                          help="run the adapter without bubblewrap (it can then read the spec and records)")

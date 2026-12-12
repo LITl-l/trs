@@ -101,23 +101,49 @@ def write_trace(path: Path, steps: list[Step], states: list[dict[str, Value]], o
     return path
 
 
+def _quint_run(argv: list[str], timeout: float) -> tuple[int, str]:
+    with tempfile.TemporaryFile("w+", encoding="utf-8") as log:  # piped output can be cut at 64 KiB (see repl.py)
+        proc = subprocess.run(argv, stdout=log, stderr=subprocess.STDOUT, text=True, timeout=timeout)
+        log.seek(0)
+        return proc.returncode, log.read()
+
+
 def generate_traces(spec: Path, main: str, n: int, max_steps: int, seed: int, outdir: Path,
                     quint: str = "quint", timeout: float = 600) -> list[Path]:
     """Write `n` seeded `quint run --mbt` traces into `outdir` and return them in trace order."""
     outdir.mkdir(parents=True, exist_ok=True)  # --out-itf does not create its directory
-    with tempfile.TemporaryFile("w+", encoding="utf-8") as log:  # piped output can be cut at 64 KiB (see repl.py)
-        proc = subprocess.run(
-            # --n-traces may not exceed --max-samples, so both are n.
-            [quint, "run", str(spec), "--main", main, "--mbt", "--seed", str(seed),
-             "--max-samples", str(n), "--n-traces", str(n), "--max-steps", str(max_steps),
-             "--out-itf", str(outdir / "t{seq}.itf.json")],
-            stdout=log, stderr=subprocess.STDOUT, text=True, timeout=timeout,
-        )
-        log.seek(0)
-        tail = log.read()[-2000:]
-    if proc.returncode != 0:
-        raise QuintError(f"quint run failed (exit {proc.returncode}):\n{tail}")
+    code, out = _quint_run(
+        # --n-traces may not exceed --max-samples, so both are n.
+        [quint, "run", str(spec), "--main", main, "--mbt", "--seed", str(seed),
+         "--max-samples", str(n), "--n-traces", str(n), "--max-steps", str(max_steps),
+         "--out-itf", str(outdir / "t{seq}.itf.json")],
+        timeout,
+    )
+    if code != 0:
+        raise QuintError(f"quint run failed (exit {code}):\n{out[-2000:]}")
     paths = sorted(outdir.glob("t*.itf.json"), key=lambda p: int(p.name[1:].split(".")[0]))
     if not paths:
         raise QuintError(f"quint run wrote no traces into {outdir}")
     return paths
+
+
+def search_trace(spec: Path, main: str, goal: str, samples: int, max_steps: int, seed: int, out: Path,
+                 quint: str = "quint", timeout: float = 600) -> Path | None:
+    """A `quint run --mbt` trace ending in a state where `goal` holds, or None if `samples` runs found none.
+
+    The model alone runs here, so many samples are cheap. Quint writes a trace even when the search
+    fails, so only the exit code and its `[violation]` line say whether `out` reaches the goal.
+    """
+    out.parent.mkdir(parents=True, exist_ok=True)
+    code, log = _quint_run(
+        [quint, "run", str(spec), "--main", main, "--mbt", "--seed", str(seed),
+         "--max-samples", str(samples), "--n-traces", "1", "--max-steps", str(max_steps),
+         "--invariant", f"not({goal})", "--out-itf", str(out)],
+        timeout,
+    )
+    if code == 0:
+        out.unlink(missing_ok=True)  # a trace that does not reach the goal
+        return None
+    if code == 1 and "[violation]" in log and out.exists():
+        return out
+    raise QuintError(f"quint run failed (exit {code}):\n{log[-2000:]}")

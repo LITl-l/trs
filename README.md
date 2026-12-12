@@ -62,7 +62,12 @@ trs replay  spec/Settings.qnt out/mismatch-1.itf.json --adapter "python3 adapter
 - **状態を持つ流れ:** `/// @observe` を付けた `var` があれば、`quint run --mbt` でトレースを生成する。各ステップをアダプタに `step` として送り、ステップごとに観測を比べる。
   - 不一致は、モデルが受け付け、かつ不一致のままのステップ列まで縮める。どの 1 ステップを除いても一致するか、モデルが受け付けなくなる長さで止まる (先頭のステップは残す)。
   - `--record` を付けると、縮めたものを ITF で保存する。`trs replay` で再生できる。保存先ディレクトリの `mismatch-N.itf.json` は上書きされる。
-  - **到達の確認:** `Witness_*` ごとに、それが成り立った状態を含むトレースの数を `coverage: Witness_X 3/20 traces` と表示する。0 本なら `unexercised` として報告する (終了コード 1)。乱択のトレースがその経路を一度も通らなければ、一致はその経路について何も示さないからである。`--traces` か `--max-steps` を増やすか、`--seed` を変える。
+  - **到達の確認:** `Witness_*` ごとに、それが成り立った状態を含むトレースの数を `coverage: Witness_X 3/20 traces` と表示する。乱択のトレースがその経路を一度も通らなければ、一致はその経路について何も示さないからである。
+  - **到達するトレースの探索:** 0 本の `Witness_*` があれば、モデルだけで `quint run --mbt --invariant 'not(Witness_X)'` を走らせ、それが成り立つ状態で終わるトレースを探す (`--search-samples` 回まで。アダプタは呼ばない)。見つかったトレースは、ほかのトレースと同じく決定性を確かめ、比べ、縮める。数に入れるのは、モデルで再生して `Witness_X` が成り立ったときだけで、Quint の報告は信用しない。
+    - 見つかれば `search: Witness_X reached by a 7-step trace, compared as search-Witness_X.itf.json` と表示する。
+    - 見つからなければ `search: Witness_X not reached in 10000 model samples` と表示し、`unexercised` として報告する (終了コード 1)。`--max-steps` か `--search-samples` を増やす。
+    - 見つかったトレースが非決定性で比べられなかったときも、`unexercised` のままにする。
+    - トレースは乱択で探すので、到達できる経路でも見つからないことがある。探したトレースは縮めないので、余分なステップを含むことがある。
   - 状態を持たない入力には、この確認はない。全入力を流すので、通らない入力がない。
 - **決定性の確認:** アダプタには同じことを 2 回尋ねる。状態を持たない入力は 2 回目を逆の順で送る。トレースは `reset` を挟んで 2 回再生する。観測が違えば `nondeterministic` として報告する (終了コード 1)。そのトレースは縮めない。
 - `seed:` が最初に表示される。`--seed` に渡すと、同じトレースを再現できる。
@@ -74,7 +79,8 @@ trs replay  spec/Settings.qnt out/mismatch-1.itf.json --adapter "python3 adapter
 | `--adapter CMD` | アダプタを起動するコマンド (シェルと同じ規則で分割する) |
 | `--traces N` | 生成するトレースの数 (既定 20) |
 | `--max-steps N` | 1 トレースの最大ステップ数 (既定 10) |
-| `--seed N` | トレース生成の seed (既定は乱数) |
+| `--seed N` | トレース生成の seed (既定は乱数)。探索にも同じ値を使う |
+| `--search-samples N` | 到達しなかった `Witness_*` 1 つあたり、モデルを走らせる回数の上限 (既定 10000)。`0` で探索しない |
 | `--record DIR` | 縮めた不一致の保存先 |
 | `--no-sandbox` | アダプタを bubblewrap なしで起動する (conform / replay) |
 
