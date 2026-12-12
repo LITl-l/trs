@@ -79,6 +79,13 @@ def load_steps(path: Path) -> list[Step]:
     return steps_of(json.loads(path.read_text(encoding="utf-8")))
 
 
+def load_trace(path: Path) -> tuple[list[Step], list[dict[str, Value]]]:
+    """The steps and, after each, the value of every state variable (the `::` bookkeeping left out)."""
+    trace: Json = json.loads(path.read_text(encoding="utf-8"))
+    names = [v for v in (text(trace, "vars", i) for i in range(len(arr(trace, "vars")))) if "::" not in v]
+    return steps_of(trace), [{v: decode(at(state, v)) for v in names} for state in arr(trace, "states")]
+
+
 def write_trace(path: Path, steps: list[Step], states: list[dict[str, Value]], observed: list[Json],
                 source: str, note: str) -> Path:
     """Save steps as ITF that `load_steps` reads back. `states`: model projections; `observed`: adapter JSON."""

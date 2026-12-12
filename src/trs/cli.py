@@ -10,7 +10,7 @@ from pathlib import Path
 
 from trs import __version__
 from trs.adapter import Adapter, AdapterError
-from trs.check import Finding, dynamic_findings, static_findings
+from trs.check import Finding, dynamic_findings, replay_findings, static_findings
 from trs.conform import (Unreproducible, check_trace, has_stateful, has_stateless, search_unreached, stateful_findings,
                          stateless_findings)
 from trs.errors import QuintError
@@ -158,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
             return _conform(args, mod)
         if args.cmd == "replay":
             return _replay(args, mod)
-        found = static_findings(args.spec, mod)
+        found = static_findings(args.spec, mod) + replay_findings(args.spec, mod, max_steps=args.max_steps)
         if not args.no_verify:
             found += dynamic_findings(args.spec, mod, max_steps=args.max_steps)
         return _report(found, "finding(s)")

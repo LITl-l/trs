@@ -2,7 +2,7 @@
 
 TRS (テスト要求仕様) — 人が所有する振る舞い仕様を検査し、実装がその仕様に沿っているかを確かめるツール。
 
-- **設計の検査** (`trs check`, `trs matrix`): 仕様そのものに未定義・重複・空虚な AC・規則違反・不変条件違反・到達しない witness がないか
+- **設計の検査** (`trs check`, `trs matrix`): 仕様そのものに未定義・重複・空虚な AC・規則違反・不変条件違反・到達しない witness がないか。`trs conform` が状態を持つ流れを再生できるか (下の「ステップと action の対応」)
 - **適合の検査** (`trs conform`, `trs replay`): 実装が仕様どおりに振る舞うか (下の「実装との照合」) — 決定事項は [`docs/adr/`](docs/adr/)
 
 ## はじめ方
@@ -107,6 +107,18 @@ Linux では、アダプタを bubblewrap の中で起動する (`sandbox: bubbl
 
 - action 自身の引数名が、選ばれた `nondet` の名前と一致すれば、その action。
 - そうでなければ、引数名が選ばれた `nondet` の名前とちょうど一致する、ただ 1 つの action。例: `init` の `nondet r`, `nondet o` に対して `initWith(r, o)`。
+
+`trs check` は、この規則で再生できるかを、アダプタなしで確かめる。`quint run --mbt` でトレースを 20 本 (seed 0、`--max-steps` まで) 生成し、各ステップを上の規則でモデルに再生して、すべての状態変数をトレースの状態と比べる。`--no-verify` を付けても行う (Apalache を使わない)。
+
+| 指摘 | 意味 | 直し方 |
+|---|---|---|
+| `unobserved` | 状態変数があるのに、`@observe` を付けたものが 1 つもない。`conform` は状態を持つ流れを比べない | 比べる状態変数に `/// @observe` を付ける |
+| `unreplayable` (`cannot replay`) | 選ばれた `nondet` の名前と引数名が一致する action がない、または 1 つに決まらない | `nondet` の名前を、渡す先の action の引数名に揃える |
+| `unreplayable` (`not a named action`) | `step` の分岐が、名前のある action ではなく、その場に書いた式になっている | 分岐を名前のある action に切り出す |
+| `unreplayable` (`leaves ...`) | 再生した action が、Quint の生成した状態と違う状態に至る。例: `init` が選んだ値を変えてから `initWith` に渡している | 選んだ値をそのまま渡す。変換は呼ばれる action の中で行う |
+| `unreplayable` (`rejects`) | 再生した action を、Quint の生成した状態でモデルが受け付けない | 同上 |
+
+どれも、`conform` ではツールのエラー (終了コード 2) か、実装のせいではない `mismatch` になるものである。同じ action と `nondet` の名前の組については、最初の 1 件だけを報告する。
 
 ### アダプタのプロトコル
 

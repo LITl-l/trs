@@ -7,9 +7,11 @@ from pathlib import Path
 
 from trs.cube import compress
 from trs.errors import QuintError
+from trs.model import observed_vars, resolve, state_vars
 from trs.quint.ir import Module, docs
+from trs.quint.itf import Step, generate_traces, load_trace
 from trs.quint.repl import evaluate
-from trs.quint.values import QSet, Value, parse, render
+from trs.quint.values import QSet, Value, canonical, parse, render, to_json
 from trs.tags import parse_tags
 
 
@@ -121,3 +123,75 @@ def dynamic_findings(spec: Path, mod: Module, max_steps: int = 10, quint: str = 
         if run_verify(spec, mod.name, f"not({name})", max_steps, quint) != "violated":
             found.append(Finding("witness", name, f"not reachable within {max_steps} steps"))
     return found
+
+
+def _show(v: Value) -> str:
+    return canonical(to_json(v))
+
+
+def replay_findings(spec: Path, mod: Module, traces: int = 20, max_steps: int = 10, seed: int = 0,
+                    quint: str = "quint") -> list[Finding]:
+    """What `conform` would trip over in the stateful flow, found on the model alone.
+
+    `conform` replays each generated step by the rule in README (step and action): an action whose
+    parameters are the step's nondet picks. A spec can break that rule, or follow it and still have
+    the replayed action land in another state than the one Quint generated (e.g. `init` hands
+    `initWith` a value derived from a pick). Both surface in `conform` only, as a tool error or as a
+    mismatch the implementation is not to blame for. Here the generated traces are replayed and every
+    state variable compared with the trace's own state.
+    """
+    variables = state_vars(mod)
+    if not variables:
+        return []
+    if not observed_vars(mod):
+        return [Finding("unobserved", mod.name, f"no state variable is tagged @observe ({', '.join(variables)}): "
+                        "conform will not compare the stateful flow")]
+    with tempfile.TemporaryDirectory(prefix="trs-") as tmp:
+        loaded = [(p.name.removesuffix(".itf.json"), *load_trace(p))
+                  for p in generate_traces(spec, mod.name, traces, max_steps, seed, Path(tmp), quint)]
+
+    found: dict[tuple[str, tuple[str, ...]], Finding] = {}  # one finding per action and pick names
+
+    def report(name: str, k: int, step: Step, detail: str) -> None:
+        found.setdefault((step.action, tuple(sorted(step.picks))),
+                         Finding("unreplayable", f"{name} step {k + 1} {step.action or '(unnamed)'}", detail))
+
+    batch = []
+    for name, steps, states in loaded:
+        for k, step in enumerate(steps):
+            if not step.action:  # Quint records no name for a branch of step written inline
+                report(name, k, step, "this branch of step is not a named action, so conform cannot replay it")
+                break
+            try:
+                resolve(mod, step)
+            except QuintError as e:
+                report(name, k, step, str(e))
+                break
+        else:
+            batch.append((name, steps, states))
+
+    # One REPL for every trace. Each trace starts with an init action, which assigns every variable; a
+    # rejected action leaves the state as it was and the REPL goes on. The module's own init comes first
+    # so that the variables are set even when the first trace's first step is rejected.
+    exprs = ["init"]
+    for _, steps, _ in batch:
+        for step in steps:
+            exprs += [resolve(mod, step), *variables]
+    out = iter(evaluate(spec, mod.name, exprs, quint))
+    if parse(next(out)) is not True:
+        raise QuintError(f"{mod.name}: init is not enabled")
+    stride = 1 + len(variables)
+    for name, steps, states in batch:
+        results = [[next(out) for _ in range(stride)] for _ in steps]
+        for k, (step, (ok, *values), generated) in enumerate(zip(steps, results, states)):
+            if parse(ok) is not True:
+                report(name, k, step, f"the model rejects {resolve(mod, step)} in the state Quint generated")
+                break
+            replayed = dict(zip(variables, map(parse, values)))
+            diff = [v for v in variables if _show(replayed[v]) != _show(generated[v])]
+            if diff:
+                report(name, k, step, f"{resolve(mod, step)} leaves "
+                       + ", ".join(f"{v} = {_show(replayed[v])}" for v in diff) + "; the generated trace has "
+                       + ", ".join(f"{v} = {_show(generated[v])}" for v in diff))
+                break
+    return list(found.values())
