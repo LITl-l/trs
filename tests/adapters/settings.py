@@ -31,6 +31,10 @@ for line in sys.stdin:
             viewer_calls += 1
             if viewer_calls % 2 == 0:
                 answer = "Saved"
+        if "case-int" in BUGS:
+            answer = 1
+        if "case-pending" in BUGS and msg["input"]["role"] == "Viewer":
+            answer = "Pending"
         reply = {"observation": answer}
     elif kind == "step":
         action, args = msg["action"], msg["args"]
@@ -54,6 +58,10 @@ for line in sys.stdin:
         obs = {k: state[k] for k in OBSERVED}
         if "int-bools" in BUGS:
             obs["saved"] = int(obs["saved"])
+        if "missing-draft" in BUGS:
+            del obs["draft"]
+        if "loading" in BUGS and obs["ui"] == "Saving":
+            obs["ui"] = "Loading"
         reply = {"observation": obs}
     else:
         reply = {"error": f"unknown message type {kind!r}"}

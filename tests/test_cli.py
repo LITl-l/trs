@@ -181,6 +181,14 @@ def test_conform_with_unstartable_adapter_exits_two(settings_spec, unguarded, ca
 
 
 @pytest.mark.quint
+def test_conform_with_an_observation_of_the_wrong_shape_exits_two(settings_spec, settings_adapter, unguarded, capsys):
+    cmd = shlex.join(settings_adapter("int-bools"))
+    code = main(unguarded(["conform", str(settings_spec), "--adapter", cmd, "--seed", "7", "--traces", "3"]))
+    assert code == 2
+    assert "observation.saved: expected bool, got 0" in capsys.readouterr().err
+
+
+@pytest.mark.quint
 def test_conform_with_empty_adapter_exits_two(settings_spec, capsys):
     assert main(["conform", str(settings_spec), "--adapter", "", "--seed", "1"]) == 2
     assert "empty adapter command" in capsys.readouterr().err
