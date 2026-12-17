@@ -4,7 +4,7 @@ import json
 import subprocess
 import tempfile
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from trs.errors import QuintError
@@ -62,6 +62,14 @@ class Module:
     name: str
     doc: str
     decls: list[Decl]
+    types: JsonObject = field(default_factory=dict)  # IR `types`: declaration id -> inferred type scheme
+
+    def type_of(self, decl: Decl) -> JsonObject:
+        """The inferred type of a declaration, aliases expanded."""
+        scheme = self.types.get(str(decl.node.get("id")))
+        if scheme is None:
+            raise QuintError(f"the IR has no inferred type for {decl.name!r}")
+        return obj(scheme, "type")
 
     @property
     def defs(self) -> dict[str, Decl]:
@@ -81,7 +89,8 @@ def module_of(ir: JsonObject, name: str) -> Module:
     chosen = next((m for m in mods if m.get("name") == name), None)
     if chosen is None:
         raise QuintError(f"no module {name!r} in the spec (available: {', '.join(text(m, 'name') for m in mods)}); pass --main")
-    return Module(text(chosen, "name"), opt_text(chosen, "doc") or "", [Decl.of(d) for d in arr(chosen, "declarations")])
+    return Module(text(chosen, "name"), opt_text(chosen, "doc") or "", [Decl.of(d) for d in arr(chosen, "declarations")],
+                  obj(ir.get("types") or {}))
 
 
 def constructor_types(mod: Module) -> dict[str, str]:

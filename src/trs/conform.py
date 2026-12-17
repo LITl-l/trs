@@ -9,6 +9,7 @@ from trs.check import Finding
 from trs.errors import QuintError
 from trs.jsondata import Json, JsonObject
 from trs.model import ModelRun, observed_vars, run_model, witnesses
+from trs.protocol import Type, decide_type, normalize, observation_type, shape_error, unknown_tags
 from trs.quint.ir import Module
 from trs.quint.itf import Step, load_steps, search_trace
 from trs.quint.repl import evaluate
@@ -32,17 +33,38 @@ def stateless_findings(spec: Path, mod: Module, adapter: Adapter, quint: str = "
     if not isinstance(pairs, QSet):
         raise QuintError(f"ALL_INPUTS.map(i => (i, decide(i))) is not a set: {text[:200]}")
     cases = sorted(((to_json(i), to_json(r)) for i, r in map(_case, pairs.items)), key=lambda c: canonical(c[0]))
-    first = [adapter.case(inp) for inp, _ in cases]
+    shape = decide_type(mod)
+
+    def ask(inp: Json) -> Json:
+        return _checked(shape, adapter.case(inp), f"case {canonical(inp)}")
+
+    first = [ask(inp) for inp, _ in cases]
     # The second pass runs in the other order: an answer must not depend on what was asked before.
-    second = [adapter.case(inp) for inp, _ in reversed(cases)][::-1]
+    second = [ask(inp) for inp, _ in reversed(cases)][::-1]
     found: list[Finding] = []
     for (inp, expected), a, b in zip(cases, first, second):
         where = f"case {canonical(inp)}"
         if canonical(a) != canonical(b):
             found.append(Finding("nondeterministic", where, f"first {canonical(a)} != second {canonical(b)}"))
         elif canonical(expected) != canonical(a):  # not ==: Python has 0 == False
-            found.append(Finding("mismatch", where, f"oracle {canonical(expected)} != observed {canonical(a)}"))
+            found.append(Finding("mismatch", where, f"oracle {canonical(expected)} != observed {canonical(a)}"
+                                 + _unknown_note(unknown_tags(shape, a))))
     return found
+
+
+def _checked(shape: Type, observation: Json, where: str) -> Json:
+    """The observation with sets and maps ordered, once its JSON shape is the spec's (ADR 0011)."""
+    error = shape_error(shape, observation)
+    if error is not None:
+        raise AdapterError(f"{where}: {error}")
+    return normalize(shape, observation)
+
+
+def _unknown_note(unknown: list[str]) -> str:
+    if not unknown:
+        return ""
+    return (f" ({'; '.join(unknown)}: the implementation reached a state the model lacks, "
+            "or the adapter maps a state to the wrong tag)")
 
 
 def has_stateful(mod: Module) -> bool:
@@ -53,18 +75,20 @@ def _args(step: Step) -> JsonObject:
     return {k: to_json(v) for k, v in step.picks.items()}
 
 
-def _observe(adapter: Adapter, steps: list[Step]) -> list[Json]:
+def _observe(mod: Module, adapter: Adapter, name: str, steps: list[Step]) -> list[Json]:
+    shape = observation_type(mod)
     adapter.reset()
-    return [adapter.step(s.action, _args(s)) for s in steps]
+    return [_checked(shape, adapter.step(s.action, _args(s)), f"{name} step {k + 1} {s.action}")
+            for k, s in enumerate(steps)]
 
 
-def _compare(spec: Path, mod: Module, adapter: Adapter, steps: list[Step], quint: str,
+def _compare(spec: Path, mod: Module, adapter: Adapter, name: str, steps: list[Step], quint: str,
              probes: Sequence[str] = ()) -> tuple[int | None, ModelRun, list[Json]]:
     """First mismatching step index (None when all match or when the model rejects the steps)."""
     run = run_model(spec, mod, steps, quint, probes)
     if run.invalid_at is not None:
         return None, run, []
-    observed = _observe(adapter, steps)
+    observed = _observe(mod, adapter, name, steps)
     for k, (model, obs) in enumerate(zip(run.states, observed)):
         if canonical(to_json(model)) != canonical(obs):
             return k, run, observed
@@ -82,6 +106,7 @@ class Counterexample:
     steps: list[Step]
     model: list[dict[str, Value]]  # model projection after each step
     observed: list[Json]           # adapter observation after each step
+    unknown: list[str] = field(default_factory=list)  # tags in the last observation the model lacks
 
     def finding(self) -> Finding:
         k = len(self.steps) - 1
@@ -90,7 +115,7 @@ class Counterexample:
         return Finding(
             "mismatch", f"{self.trace} step {k + 1} {step.action}{args}",
             f"model {canonical(to_json(self.model[k]))} != observed {canonical(self.observed[k])} "
-            f"(shrunk from {self.original_len} steps)",
+            f"(shrunk from {self.original_len} steps)" + _unknown_note(self.unknown),
         )
 
 
@@ -102,7 +127,7 @@ def check_trace(spec: Path, mod: Module, adapter: Adapter, name: str, steps: lis
 def _check(spec: Path, mod: Module, adapter: Adapter, name: str, steps: list[Step], quint: str,
            probes: Sequence[str] = ()) -> tuple[Counterexample | None, ModelRun]:
     """The shrunk counterexample, if any, and the model run over the whole trace (with probes)."""
-    k, full, _ = _compare(spec, mod, adapter, steps, quint, probes)
+    k, full, _ = _compare(spec, mod, adapter, name, steps, quint, probes)
     if k is None:
         if full.invalid_at is not None:
             raise QuintError(f"{name}: the model rejects step {full.invalid_at + 1} of this trace")
@@ -113,18 +138,19 @@ def _check(spec: Path, mod: Module, adapter: Adapter, name: str, steps: list[Ste
         changed = False
         for i in range(len(steps) - 1, 0, -1):  # the initial step stays
             candidate = steps[:i] + steps[i + 1:]
-            j, _, _ = _compare(spec, mod, adapter, candidate, quint)
+            j, _, _ = _compare(spec, mod, adapter, name, candidate, quint)
             if j is not None:  # the model accepts it and it still mismatches
                 steps, changed = candidate[: j + 1], True
                 break
-    k, run, observed = _compare(spec, mod, adapter, steps, quint)
+    k, run, observed = _compare(spec, mod, adapter, name, steps, quint)
     if k is None or k != len(steps) - 1:
         raise Unreproducible(f"{name}: the mismatch did not reproduce on replay (is the adapter deterministic?)")
-    return Counterexample(name, original, steps, run.states[: k + 1], observed[: k + 1]), full
+    unknown = unknown_tags(observation_type(mod), observed[k])
+    return Counterexample(name, original, steps, run.states[: k + 1], observed[: k + 1], unknown), full
 
 
-def _nondeterminism(adapter: Adapter, name: str, steps: list[Step]) -> Finding | None:
-    first, second = _observe(adapter, steps), _observe(adapter, steps)
+def _nondeterminism(mod: Module, adapter: Adapter, name: str, steps: list[Step]) -> Finding | None:
+    first, second = _observe(mod, adapter, name, steps), _observe(mod, adapter, name, steps)
     for k, (a, b) in enumerate(zip(first, second)):
         if canonical(a) != canonical(b):
             return Finding("nondeterministic", f"{name} step {k + 1} {steps[k].action}",
@@ -175,7 +201,7 @@ def stateful_findings(spec: Path, mod: Module, adapter: Adapter, traces: list[Pa
     seen = {_key(cx) for cx in result.counterexamples}
     for path in traces:
         name, steps = path.name.removesuffix(".itf.json"), load_steps(path)
-        nd = _nondeterminism(adapter, name, steps)
+        nd = _nondeterminism(mod, adapter, name, steps)
         if nd is not None:  # shrinking assumes replay is deterministic
             result.unstable.append(nd)
             continue

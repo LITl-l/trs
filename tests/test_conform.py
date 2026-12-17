@@ -2,7 +2,7 @@ from typing import cast
 
 import pytest
 
-from trs.adapter import Adapter
+from trs.adapter import Adapter, AdapterError
 from trs.conform import (Unreproducible, check_trace, has_stateful, has_stateless, search_unreached,
                         stateful_findings, stateless_findings)
 from trs.errors import QuintError
@@ -64,13 +64,40 @@ def test_lost_draft_shrinks_to_the_double_failure(settings_spec, mod, settings_a
 
 
 def test_integer_is_not_a_boolean(settings_spec, mod, settings_adapter, tmp_path):
+    # saved: 0 must not pass for saved: false, and it is the adapter's error, not a mismatch (ADR 0011).
     traces = generate_traces(settings_spec, "Settings", 30, 12, 7, tmp_path)
-    with Adapter(settings_adapter("int-bools")) as ad:
+    with Adapter(settings_adapter("int-bools")) as ad, pytest.raises(AdapterError) as e:
+        stateful_findings(settings_spec, mod, ad, traces)
+    assert str(e.value).startswith("t0 step 1 init: observation.saved: expected bool, got 0")
+
+
+def test_missing_observed_field_is_the_adapters_error(settings_spec, mod, settings_adapter, tmp_path):
+    traces = generate_traces(settings_spec, "Settings", 3, 10, 7, tmp_path)
+    with Adapter(settings_adapter("missing-draft")) as ad, pytest.raises(AdapterError, match="missing draft"):
+        stateful_findings(settings_spec, mod, ad, traces)
+
+
+def test_state_the_model_lacks_is_a_mismatch_that_says_so(settings_spec, mod, settings_adapter, tmp_path):
+    traces = generate_traces(settings_spec, "Settings", 3, 10, 7, tmp_path)
+    with Adapter(settings_adapter("loading")) as ad:
         r = stateful_findings(settings_spec, mod, ad, traces)
-    found, unstable = r.counterexamples, r.unstable
-    assert unstable == []
-    assert found, "saved: 0 must not pass for saved: false"
-    assert "false" in found[0].finding().detail
+    assert r.counterexamples
+    for cx in r.counterexamples:  # one per trace: they differ in init's picks
+        assert [s.action for s in cx.steps] == ["init", "edit", "save"]
+        assert cx.unknown == ['observation.ui = "Loading" is not one of Editing | Saving | ErrorShown | Done | Denied']
+        assert "the implementation reached a state the model lacks" in cx.finding().detail
+
+
+def test_case_answer_of_the_wrong_shape_is_the_adapters_error(settings_spec, mod, settings_adapter):
+    with Adapter(settings_adapter("case-int")) as ad, pytest.raises(AdapterError, match="expected Saved"):
+        stateless_findings(settings_spec, mod, ad)
+
+
+def test_case_answer_the_model_lacks_is_a_mismatch(settings_spec, mod, settings_adapter):
+    with Adapter(settings_adapter("case-pending")) as ad:
+        found = stateless_findings(settings_spec, mod, ad)
+    assert found and {f.kind for f in found} == {"mismatch"}
+    assert all('observation = "Pending" is not one of' in f.detail for f in found)
 
 
 def test_order_dependent_answers_are_nondeterministic(settings_spec, mod, settings_adapter):
@@ -90,7 +117,7 @@ def test_state_leaking_across_reset_is_nondeterministic(settings_spec, mod, sett
 def test_shrink_that_stops_reproducing_is_nondeterminism(settings_spec, mod, monkeypatch, tmp_path):
     calls = []
 
-    def compare(spec, mod, adapter, steps, quint, probes=()):  # mismatches once, then never again
+    def compare(spec, mod, adapter, name, steps, quint, probes=()):  # mismatches once, then never again
         calls.append(len(steps))
         return (len(steps) - 1 if len(calls) == 1 else None), None, []
 

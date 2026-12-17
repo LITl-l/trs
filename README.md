@@ -135,8 +135,24 @@ Linux では、アダプタを bubblewrap の中で起動する (`sandbox: bubbl
 
 - payload のない variant は、タグの文字列 (`"Admin"`)。payload のある variant は `{"tag": ..., "value": ...}`。
 - レコードはオブジェクト、タプルとリストは配列。
-- 集合は、要素の JSON テキスト順に並べた配列。マップは `[k, v]` の配列で、同じ順に並べる。
-- `observation` は、`@observe` を付けた状態変数を、名前をキーとするオブジェクトにしたもの。
+- 集合は配列。マップは `[k, v]` の配列。どちらも並び順は問わない (trs が型を見て並べ替えてから比べる)。
+- `observation` は、`@observe` を付けた状態変数を、名前をキーとするオブジェクトにしたもの。`case` では `decide` の戻り値。
+
+#### 観測の形の検査
+
+trs は、比べる前に `observation` の JSON の形を、仕様の型 (`@observe` の状態変数の型、`decide` の戻り値の型) と照らす ([ADR 0011](docs/adr/0011-adapter-scaffold-and-observation-types.md))。
+
+- **形の誤りは、アダプタのエラーとして終了コード 2 で止める。** bool の代わりの `0`、整数の代わりの `1.0`、足りない欄や余分な欄、長さの違うタプル、payload の有無の誤りなど。どこが誤っているかを道筋で示す。
+
+  ```
+  trs: t0 step 1 init: observation.saved: expected bool, got 0
+  ```
+
+- **仕様にないタグは、形の誤りでなく `mismatch` にする。** 実装がモデルにない状態に入ったとき、アダプタはその状態を表す文字列をタグとしてそのまま返せばよい。指摘には、どの値がモデルにないかを添える。
+
+  ```
+  [mismatch] t0 step 3 save: model {...} != observed {...} (shrunk from 3 steps) (observation.ui = "Loading" is not one of Editing | Saving | ErrorShown | Done | Denied: the implementation reached a state the model lacks, or the adapter maps a state to the wrong tag)
+  ```
 
 例: [`tests/adapters/settings.py`](tests/adapters/settings.py)
 
