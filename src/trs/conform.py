@@ -1,6 +1,6 @@
 """Conformance: compare the adapter's observations with the model, which stays the only oracle."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -119,6 +119,25 @@ class Counterexample:
         )
 
 
+def shrink[S](steps: list[S], first_mismatch: Callable[[list[S]], int | None]) -> list[S]:
+    """`steps`, which mismatches first at its last step, with steps removed while it still mismatches.
+
+    `first_mismatch` gives the index of the first mismatching step, or None when all match or the model rejects
+    the steps. The result keeps the initial step, ends at its first mismatch, and removing any other single step
+    makes it match or be rejected.
+    """
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(steps) - 1, 0, -1):  # the initial step stays
+            candidate = steps[:i] + steps[i + 1:]
+            j = first_mismatch(candidate)
+            if j is not None:  # the model accepts it and it still mismatches
+                steps, changed = candidate[: j + 1], True
+                break
+    return steps
+
+
 def check_trace(spec: Path, mod: Module, adapter: Adapter, name: str, steps: list[Step],
                 quint: str = "quint") -> Counterexample | None:
     return _check(spec, mod, adapter, name, steps, quint)[0]
@@ -132,16 +151,8 @@ def _check(spec: Path, mod: Module, adapter: Adapter, name: str, steps: list[Ste
         if full.invalid_at is not None:
             raise QuintError(f"{name}: the model rejects step {full.invalid_at + 1} of this trace")
         return None, full
-    original, steps = len(steps), steps[: k + 1]
-    changed = True
-    while changed:
-        changed = False
-        for i in range(len(steps) - 1, 0, -1):  # the initial step stays
-            candidate = steps[:i] + steps[i + 1:]
-            j, _, _ = _compare(spec, mod, adapter, name, candidate, quint)
-            if j is not None:  # the model accepts it and it still mismatches
-                steps, changed = candidate[: j + 1], True
-                break
+    original = len(steps)
+    steps = shrink(steps[: k + 1], lambda candidate: _compare(spec, mod, adapter, name, candidate, quint)[0])
     k, run, observed = _compare(spec, mod, adapter, name, steps, quint)
     if k is None or k != len(steps) - 1:
         raise Unreproducible(f"{name}: the mismatch did not reproduce on replay (is the adapter deterministic?)")

@@ -12,7 +12,7 @@
         root = ./.;
         fileset = nixpkgs.lib.fileset.unions [ ./LICENSE ./pyproject.toml ./src ./tests ];
       };
-      testPython = pkgs: pkgs.python3.withPackages (ps: [ ps.pytest ps.jsonschema ]);
+      testPython = pkgs: pkgs.python3.withPackages (ps: [ ps.pytest ps.jsonschema ps.hypothesis ]);
     in
     {
       packages = forAll (pkgs: rec {

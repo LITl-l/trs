@@ -1,11 +1,19 @@
+import os
 import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from hypothesis import settings
 
 from trs.sandbox import usable
+
+# ADR 0012: the same examples on every run (PRs, the Nix build, local runs), so a failure is the change's; the
+# nightly run draws new ones. A failure prints @reproduce_failure to replay it locally.
+settings.register_profile("pr", derandomize=True, database=None, deadline=None, max_examples=200, print_blob=True)
+settings.register_profile("nightly", database=None, deadline=None, max_examples=5000, print_blob=True)
+settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "pr"))
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

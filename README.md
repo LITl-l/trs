@@ -135,7 +135,7 @@ Linux では、アダプタを bubblewrap の中で起動する (`sandbox: bubbl
 
 - payload のない variant は、タグの文字列 (`"Admin"`)。payload のある variant は `{"tag": ..., "value": ...}`。
 - レコードはオブジェクト、タプルとリストは配列。
-- 集合は配列。マップは `[k, v]` の配列。どちらも並び順は問わない (trs が型を見て並べ替えてから比べる)。
+- 集合は配列。マップは `[k, v]` の配列。どちらも並び順は問わない (trs が型を見て並べ替えてから比べる)。集合の要素とマップのキーは重複させない (形の誤りになる)。
 - `observation` は、`@observe` を付けた状態変数を、名前をキーとするオブジェクトにしたもの。`case` では `decide` の戻り値。
 
 #### 観測の形の検査
@@ -190,13 +190,16 @@ trs adapter describe spec/Settings.qnt > protocol.schema.json
 
 ```sh
 nix develop -c pytest -q   # 全テスト (quint が要るものを含む)
+HYPOTHESIS_PROFILE=nightly nix develop -c pytest -q tests/test_properties.py   # 性質のテストを、新しい例で多く
 nix develop -c ty check    # 型
 nix develop -c ruff check  # src/ の注釈: Any と注釈のない引数・戻り値を禁止する
 ```
 
 Nix のビルドは `-m "not quint"` のテストだけを走らせる。`nix flake check` は、ビルドに加えて ty と ruff も走らせる。
 
-`.github/workflows/ci.yml` は、PR ごとに `nix flake check`、全テスト、サンドボックス下の `conform` を走らせる。`mutation.yml` は、参照実装の変異を週 1 回走らせる。
+`.github/workflows/ci.yml` は、PR ごとに `nix flake check`、全テスト、サンドボックス下の `conform` を走らせる。`properties.yml` は、性質のテストを毎晩、新しい例で走らせる。`mutation.yml` は、参照実装の変異を週 1 回走らせる。
+
+性質のテスト (`tests/test_properties.py`、生成器は `tests/strategies.py`) は、Hypothesis で入力を生成して、trs の純粋な部分 (観測の形の検査、並べ替え、JSON Schema、Quint の値、縮小) が満たすべき性質を確かめる ([ADR 0012](docs/adr/0012-testing-trs-itself.md))。既定では毎回同じ例を使う (`derandomize`)。PR の失敗は、その PR の変更による。毎晩の実行で失敗したら、表示される `@reproduce_failure` をテストに付けて手元で再現する。
 
 ## ライセンス
 
