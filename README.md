@@ -46,7 +46,7 @@ action step = true
 
 | オプション | 対象 | 意味 |
 |---|---|---|
-| `--main NAME` | `check` / `matrix` / `conform` / `replay` | 読むモジュール。既定はファイル名の stem。仕様内に存在する名前でなければならない (無ければ終了コード 2) |
+| `--main NAME` | `check` / `matrix` / `conform` / `replay` / `adapter describe` | 読むモジュール。既定はファイル名の stem。仕様内に存在する名前でなければならない (無ければ終了コード 2) |
 | `--max-steps N` | `check` / `conform` | `check`: `Inv_*` と `Witness_*` は N ステップまでしか検査しない (既定 10)。それより深い違反や到達は見えない。`conform`: 1 トレースの最大ステップ数 (既定 10) |
 | `--no-verify` | `check` | Apalache を使う検査 (`Inv_*` / `Witness_*`) を飛ばす |
 | `--max-refs N` | `matrix` | 1 行が参照する列がこの数を超えると警告する (既定 4) |
@@ -155,6 +155,29 @@ trs は、比べる前に `observation` の JSON の形を、仕様の型 (`@obs
   ```
 
 例: [`tests/adapters/settings.py`](tests/adapters/settings.py)
+
+#### 仕様ごとの型 (`trs adapter describe`)
+
+```sh
+trs adapter describe spec/Settings.qnt > protocol.schema.json
+```
+
+その仕様とのやり取りの形を、JSON Schema (2020-12) で標準出力に書く ([ADR 0011](docs/adr/0011-adapter-scaffold-and-observation-types.md))。何も検査しない。アダプタを書くときの手がかりにし、各言語の JSON Schema の検証器でアダプタ自身のテストにも使う。
+
+- `$defs` に、要求 (`request`。その中に `reset` / `step` / `case`) と応答 (`resetReply` / `stepReply` / `caseReply` / `errorReply`) を置く。
+- `step` は、`action` と `args` の組ごとに 1 つ。組は、`quint run --mbt` で生成したトレース (`--traces` 本、`--seed`、`--max-steps` まで) に現れたものである。`action` は Quint の記録した名前なので、モデルの action の名前と違うことがある (例: `initWith(r, o)` で再生するステップは `init` として届く)。そのときは `description` に再生する action を書く。
+- 引数を持つ action のうち、どのステップの再生にも使われなかったものは、`not seen in the generated traces` と注記して足す。Quint がそのステップを別の名前で記録することがあるので、名前は確かでない。
+- sum 型は、仕様のタグだけを列挙する。仕様にないタグを観測として返すと、trs は `mismatch` として報告するが、このスキーマには合わない。
+- `x-trs-protocol` は、このプロトコルの版 (semver) である。今は `1.0.0`。
+- 既定の seed は 0 なので、同じ仕様からは同じ出力になる。
+- `@observe` を付けた状態変数がなければ `step` を、`decide` と `ALL_INPUTS` がなければ `case` を出さない。どちらもなければ終了コード 2。
+
+| オプション | 意味 |
+|---|---|
+| `--main NAME` | モジュール名。既定はファイル名の stem |
+| `--traces N` | action を集めるために生成するトレースの数 (既定 20) |
+| `--max-steps N` | 1 トレースの最大ステップ数 (既定 10) |
+| `--seed N` | トレース生成の seed (既定 0) |
 
 ## CI
 

@@ -25,27 +25,31 @@ def witnesses(mod: Module) -> list[str]:
     return sorted(d.name for d in mod.decls if d.kind == "def" and d.name.startswith("Witness_"))
 
 
-def _actions(mod: Module) -> dict[str, list[str]]:
+def actions(mod: Module) -> dict[str, list[str]]:
     return {name: d.params()
             for name, d in mod.defs.items()
             if d.qualifier == "action" and "::" not in name}  # q::init etc. are generated
 
 
+def target(mod: Module, step: Step) -> str:
+    """The action that replays the step: its own if its parameters are exactly the picks; else the one whose are."""
+    known, names = actions(mod), set(step.picks)
+    if step.action in known and set(known[step.action]) == names:
+        return step.action
+    found = [a for a, params in known.items() if params and set(params) == names]
+    if len(found) != 1:
+        raise QuintError(
+            f"cannot replay {step.action!r} with picks {sorted(names)}: "
+            f"need exactly one action whose parameters are those names, found {found}"
+        )
+    return found[0]
+
+
 def resolve(mod: Module, step: Step) -> str:
-    """The step's action if its parameters are exactly the picks; else the one action whose parameters are."""
-    actions, names = _actions(mod), set(step.picks)
-    if step.action in actions and set(actions[step.action]) == names:
-        target = step.action
-    else:
-        found = [a for a, params in actions.items() if params and set(params) == names]
-        if len(found) != 1:
-            raise QuintError(
-                f"cannot replay {step.action!r} with picks {sorted(names)}: "
-                f"need exactly one action whose parameters are those names, found {found}"
-            )
-        target = found[0]
-    params = actions[target]
-    return target if not params else f"{target}({', '.join(render(step.picks[p]) for p in params)})"
+    """The expression that replays the step on the model (see `target`)."""
+    name = target(mod, step)
+    params = actions(mod)[name]
+    return name if not params else f"{name}({', '.join(render(step.picks[p]) for p in params)})"
 
 
 @dataclass

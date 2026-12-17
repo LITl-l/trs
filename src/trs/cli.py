@@ -1,4 +1,5 @@
 import argparse
+import json
 import random
 import shlex
 import shutil
@@ -13,6 +14,7 @@ from trs.adapter import Adapter, AdapterError
 from trs.check import Finding, dynamic_findings, replay_findings, static_findings
 from trs.conform import (Unreproducible, check_trace, has_stateful, has_stateless, search_unreached, stateful_findings,
                          stateless_findings)
+from trs.describe import describe
 from trs.errors import QuintError
 from trs.matrix import build_matrix
 from trs.quint.ir import Module, load_ir, module_of
@@ -146,6 +148,15 @@ def main(argv: list[str] | None = None) -> int:
     replay.add_argument("--no-sandbox", action="store_true",
                         help="run the adapter without bubblewrap (it can then read the spec and records)")
 
+    adapter = sub.add_parser("adapter", help="help writing an adapter for a spec")
+    adapter_sub = adapter.add_subparsers(dest="adapter_cmd", required=True)
+    desc = adapter_sub.add_parser("describe", help="print the spec's adapter protocol as JSON Schema")
+    desc.add_argument("spec", type=Path)
+    desc.add_argument("--main", help="module name (default: file stem)")
+    desc.add_argument("--traces", type=int, default=20, help="generated traces to collect step actions from")
+    desc.add_argument("--max-steps", type=int, default=10, help="maximum steps per trace")
+    desc.add_argument("--seed", type=int, default=0, help="seed for trace generation (default 0: the same output)")
+
     args = parser.parse_args(argv)
     try:
         if not args.spec.is_file():
@@ -158,6 +169,10 @@ def main(argv: list[str] | None = None) -> int:
             return _conform(args, mod)
         if args.cmd == "replay":
             return _replay(args, mod)
+        if args.cmd == "adapter":
+            schema = describe(args.spec, mod, args.traces, args.max_steps, args.seed)
+            print(json.dumps(schema, ensure_ascii=False, indent=2))
+            return 0
         found = static_findings(args.spec, mod) + replay_findings(args.spec, mod, max_steps=args.max_steps)
         if not args.no_verify:
             found += dynamic_findings(args.spec, mod, max_steps=args.max_steps)
