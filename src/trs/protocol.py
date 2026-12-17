@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from trs.errors import QuintError
 from trs.jsondata import Json, JsonObject, arr, at, obj, opt_text, text
-from trs.model import observed_vars
+from trs.model import actions, observed_vars
 from trs.quint.ir import Module
 from trs.quint.values import canonical
 
@@ -113,6 +113,26 @@ def observation_type(mod: Module) -> Record:
 def decide_type(mod: Module) -> Type:
     """`case` replies: what `decide` returns."""
     return type_of(obj(mod.type_of(mod.defs["decide"]), "res"), mod)
+
+
+def input_type(mod: Module) -> Type:
+    """`case` requests: an element of ALL_INPUTS."""
+    t = mod.type_of(mod.defs["ALL_INPUTS"])
+    if t.get("kind") != "set":
+        raise QuintError(f"ALL_INPUTS is not a set: its type is {t.get('kind')!r}")
+    return type_of(obj(t, "elem"), mod)
+
+
+def args_type(mod: Module, action: str) -> Record:
+    """`step` request args for a step the model replays with `action`: its parameters, in declared order."""
+    params = actions(mod)[action]
+    if not params:
+        return Record(())
+    t = mod.type_of(mod.defs[action])
+    types = arr(t, "args") if t.get("kind") == "oper" else []
+    if len(types) != len(params):
+        raise QuintError(f"cannot read the parameter types of {action!r}")
+    return Record(tuple((p, type_of(obj(a), mod)) for p, a in zip(params, types)))
 
 
 def show(t: Type) -> str:
@@ -236,3 +256,29 @@ def unknown_tags(t: Type, j: Json, path: str = "observation") -> list[str]:
             return [] if payload is None or isinstance(j, str) else unknown_tags(payload, obj(j)["value"], f"{path}.value")
         case _:
             return []
+
+
+def json_schema(t: Type) -> JsonObject:
+    """`t` as JSON Schema (2020-12), for `trs adapter describe`. Tags are the spec's: a tag it lacks in an
+    observation is still sent on and compared (a mismatch), but no longer matches this schema."""
+    match t:
+        case Prim(name):
+            return {"type": {"bool": "boolean", "int": "integer", "str": "string"}[name]}
+        case Record(fields):
+            return {"type": "object", "properties": {n: json_schema(f) for n, f in fields},
+                    "required": [n for n, _ in fields], "additionalProperties": False}
+        case Tuple(items):
+            return {"type": "array", "prefixItems": [json_schema(i) for i in items], "items": False,
+                    "minItems": len(items), "maxItems": len(items)}
+        case Seq(kind, elem):
+            return {"type": "array", "items": json_schema(elem)} | ({"uniqueItems": True} if kind == "set" else {})
+        case Map(key, value):
+            return {"type": "array", "items": json_schema(Tuple((key, value)))}
+        case Sum(ctors):
+            tags: list[Json] = [n for n, p in ctors if p is None]
+            alts: list[JsonObject] = [{"enum": tags}] if tags else []
+            for n, p in ctors:
+                if p is not None:
+                    alts.append({"type": "object", "properties": {"tag": {"const": n}, "value": json_schema(p)},
+                                 "required": ["tag", "value"], "additionalProperties": False})
+            return alts[0] if len(alts) == 1 else {"oneOf": list[Json](alts)}

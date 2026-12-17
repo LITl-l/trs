@@ -8,6 +8,9 @@ from typing import IO
 
 from trs.jsondata import Json, JsonObject
 
+# The JSON Lines protocol below and its value encoding (README). Semver: a major bump breaks existing adapters.
+PROTOCOL_VERSION = "1.0.0"
+
 
 class AdapterError(Exception):
     """The adapter could not be started, broke the protocol, reported an error or stopped answering."""
