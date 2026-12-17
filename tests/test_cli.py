@@ -1,5 +1,6 @@
 import re
 import shlex
+import sys
 
 import pytest
 
@@ -236,3 +237,10 @@ def test_conform_without_search_reports_the_witness_unexercised(settings_spec, s
     assert code == 1
     assert "search:" not in out
     assert "[unexercised] Witness_RetrySaved" in out and "raise --traces or --max-steps" in out
+
+
+@pytest.mark.quint
+def test_adapter_timeout_bounds_the_wait_for_a_reply(settings_spec, capsys):
+    silent = f"{shlex.quote(sys.executable)} -c 'import time; time.sleep(30)'"
+    assert main(["conform", str(settings_spec), "--adapter", silent, "--no-sandbox", "--adapter-timeout", "0.5"]) == 2
+    assert "adapter did not answer within 0.5s" in capsys.readouterr().err

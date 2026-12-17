@@ -17,3 +17,8 @@ jobs:
       - run: nix develop -c pytest -q
       - name: trs conform on the reference adapter (sandboxed)
         run: nix run .#trs -- conform tests/fixtures/Settings.qnt --adapter "python3 tests/adapters/settings.py" --seed 1
+      - name: trs checks its own reporting decisions (selftest/Conform.qnt, ADR 0012)
+        run: |
+          nix run .#trs -- check selftest/Conform.qnt
+          PYTHONPATH=src nix develop -c python3 -m trs conform selftest/Conform.qnt \
+            --adapter "python3 selftest/adapter.py" --adapter-timeout 300 --seed 1
