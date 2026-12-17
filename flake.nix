@@ -12,7 +12,7 @@
         root = ./.;
         fileset = nixpkgs.lib.fileset.unions [ ./LICENSE ./pyproject.toml ./src ./tests ];
       };
-      testPython = pkgs: pkgs.python3.withPackages (ps: [ ps.pytest ps.jsonschema ]);
+      testPython = pkgs: pkgs.python3.withPackages (ps: [ ps.pytest ps.jsonschema ps.hypothesis ]);
     in
     {
       packages = forAll (pkgs: rec {
@@ -23,7 +23,7 @@
           src = source;
           build-system = [ pkgs.python3Packages.setuptools ];
           makeWrapperArgs = [ "--prefix" "PATH" ":" (pkgs.lib.makeBinPath ([ pkgs.quint ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.bubblewrap ])) ];
-          nativeCheckInputs = [ pkgs.python3Packages.pytestCheckHook ];
+          nativeCheckInputs = with pkgs.python3Packages; [ pytestCheckHook hypothesis jsonschema ];
           # Integration tests start quint/Apalache; they run in the devShell and CI, not in the sandbox.
           pytestFlags = [ "-m" "not quint" ];
           meta.license = pkgs.lib.licenses.mit;

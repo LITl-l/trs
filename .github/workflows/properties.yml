@@ -1,0 +1,18 @@
+name: Properties
+
+# ADR 0012: PRs run the property tests on the same examples every time (tests/conftest.py, profile "pr").
+# This run draws new examples and many more of them. A failure prints @reproduce_failure to replay it locally.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * *"
+
+jobs:
+  properties:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: cachix/install-nix-action@v32.1.0
+      - run: nix develop -c pytest -q tests/test_properties.py
+        env:
+          HYPOTHESIS_PROFILE: nightly

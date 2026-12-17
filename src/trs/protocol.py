@@ -156,6 +156,17 @@ def _brief(j: Json) -> str:
     return s if len(s) <= 80 else s[:77] + "..."
 
 
+def _duplicate(elem: Type, items: list[Json], path: str, what: str, t: Type) -> str | None:
+    """A set element or map key given twice: the model's value cannot hold it twice, so the JSON is malformed."""
+    seen: set[str] = set()
+    for x in items:
+        key = canonical(normalize(elem, x))  # nested sets and maps in any order are the same value
+        if key in seen:
+            return f"{path}: duplicate {what} {_brief(x)} in {show(t)}"
+        seen.add(key)
+    return None
+
+
 def shape_error(t: Type, j: Json, path: str = "observation") -> str | None:
     """The first place where `j` does not have the JSON shape of `t`, or None."""
     def wrong() -> str:
@@ -184,10 +195,11 @@ def shape_error(t: Type, j: Json, path: str = "observation") -> str | None:
                 return wrong()
             return next((e for k, (f, x) in enumerate(zip(items, j)) if (e := shape_error(f, x, f"{path}[{k}]"))),
                         None)
-        case Seq(_, elem):
+        case Seq(kind, elem):
             if not isinstance(j, list):
                 return wrong()
-            return next((e for k, x in enumerate(j) if (e := shape_error(elem, x, f"{path}[{k}]"))), None)
+            e = next((e for k, x in enumerate(j) if (e := shape_error(elem, x, f"{path}[{k}]"))), None)
+            return e or (_duplicate(elem, j, path, "element", t) if kind == "set" else None)
         case Map(key, value):
             if not isinstance(j, list):
                 return wrong()
@@ -197,7 +209,7 @@ def shape_error(t: Type, j: Json, path: str = "observation") -> str | None:
                 e = shape_error(key, kv[0], f"{path}[{k}][0]") or shape_error(value, kv[1], f"{path}[{k}][1]")
                 if e:
                     return e
-            return None
+            return _duplicate(key, [at(kv, 0) for kv in j], path, "key", t)
         case Sum():
             if isinstance(j, str):
                 if t.knows(j) and t.payload(j) is not None:
