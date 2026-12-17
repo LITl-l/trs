@@ -63,7 +63,7 @@ def _conform(args: argparse.Namespace, mod: Module) -> int:
     found: list[Finding] = []
     with tempfile.TemporaryDirectory(prefix="trs-") as tmp:
         hide = [Path(tmp), *([args.record] if args.record else [])]
-        with Adapter(_adapter_cmd(args, hide)) as adapter:
+        with Adapter(_adapter_cmd(args, hide), args.adapter_timeout) as adapter:
             if has_stateless(mod):
                 found += stateless_findings(args.spec, mod, adapter)
             else:
@@ -102,7 +102,7 @@ def _replay(args: argparse.Namespace, mod: Module) -> int:
     steps = load_steps(args.trace)  # before bwrap: it creates a missing bind target on the real filesystem
     siblings = sorted(args.trace.resolve().parent.glob("*.itf.json"))  # records hold model states
     found: list[Finding] = []
-    with Adapter(_adapter_cmd(args, hide_files=[args.trace, *siblings])) as adapter:
+    with Adapter(_adapter_cmd(args, hide_files=[args.trace, *siblings]), args.adapter_timeout) as adapter:
         try:
             cx = check_trace(args.spec, mod, adapter, args.trace.name, steps)
             found = [cx.finding()] if cx else []
@@ -137,6 +137,8 @@ def main(argv: list[str] | None = None) -> int:
     conform.add_argument("--search-samples", type=int, default=10000,
                          help="model runs per Witness_* no trace reached, searching for one that does (0: no search)")
     conform.add_argument("--record", type=Path, help="directory for shrunk counterexamples (ITF)")
+    conform.add_argument("--adapter-timeout", type=float, default=10.0,
+                         help="seconds to wait for each adapter reply (default 10)")
     conform.add_argument("--no-sandbox", action="store_true",
                          help="run the adapter without bubblewrap (it can then read the spec and records)")
 
@@ -145,6 +147,8 @@ def main(argv: list[str] | None = None) -> int:
     replay.add_argument("trace", type=Path)
     replay.add_argument("--adapter", required=True, help="command that starts the adapter (split like a shell)")
     replay.add_argument("--main", help="module name (default: file stem)")
+    replay.add_argument("--adapter-timeout", type=float, default=10.0,
+                         help="seconds to wait for each adapter reply (default 10)")
     replay.add_argument("--no-sandbox", action="store_true",
                         help="run the adapter without bubblewrap (it can then read the spec and records)")
 

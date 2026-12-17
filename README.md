@@ -82,6 +82,7 @@ trs replay  spec/Settings.qnt out/mismatch-1.itf.json --adapter "python3 adapter
 | `--seed N` | トレース生成の seed (既定は乱数)。探索にも同じ値を使う |
 | `--search-samples N` | 到達しなかった `Witness_*` 1 つあたり、モデルを走らせる回数の上限 (既定 10000)。`0` で探索しない |
 | `--record DIR` | 縮めた不一致の保存先 |
+| `--adapter-timeout S` | アダプタの応答を待つ秒数 (既定 10)。超えるとアダプタのエラー (終了コード 2)。conform / replay |
 | `--no-sandbox` | アダプタを bubblewrap なしで起動する (conform / replay) |
 
 ### サンドボックス
@@ -197,9 +198,22 @@ nix develop -c ruff check  # src/ の注釈: Any と注釈のない引数・戻�
 
 Nix のビルドは `-m "not quint"` のテストだけを走らせる。`nix flake check` は、ビルドに加えて ty と ruff も走らせる。
 
-`.github/workflows/ci.yml` は、PR ごとに `nix flake check`、全テスト、サンドボックス下の `conform` を走らせる。`properties.yml` は、性質のテストを毎晩、新しい例で走らせる。`mutation.yml` は、参照実装の変異を週 1 回走らせる。
+`.github/workflows/ci.yml` は、PR ごとに `nix flake check`、全テスト、サンドボックス下の `conform`、`selftest/` の検査と自己照合を走らせる。`properties.yml` は、性質のテストを毎晩、新しい例で走らせる。`mutation.yml` は、参照実装の変異を週 1 回走らせる。
 
 性質のテスト (`tests/test_properties.py`、生成器は `tests/strategies.py`) は、Hypothesis で入力を生成して、trs の純粋な部分 (観測の形の検査、並べ替え、JSON Schema、Quint の値、縮小) が満たすべき性質を確かめる ([ADR 0012](docs/adr/0012-testing-trs-itself.md))。既定では毎回同じ例を使う (`derandomize`)。PR の失敗は、その PR の変更による。毎晩の実行で失敗したら、表示される `@reproduce_failure` をテストに付けて手元で再現する。
+
+### trs 自身の判断の仕様 (`selftest/`)
+
+`selftest/Conform.qnt` は、アダプタの振る舞い (正しい、形の誤り、未知のタグ、値の違い、答えが変わる、エラー応答、無応答、終了) と、それが起きる場所 (`case` / `step`) ごとに、`trs conform` が報告する終了コードと指摘の種類を決定表にしたものである ([ADR 0012](docs/adr/0012-testing-trs-itself.md))。trs 自身で検査し、照合する。
+
+```sh
+PYTHONPATH=src nix develop -c python3 -m trs check selftest/Conform.qnt
+PYTHONPATH=src nix develop -c python3 -m trs conform selftest/Conform.qnt \
+  --adapter "python3 selftest/adapter.py" --adapter-timeout 300   # 約 3 分
+```
+
+- `selftest/adapter.py` は、入力ごとに `trs conform tests/fixtures/Settings.qnt` を、その振る舞いをする偽のアダプタ (`selftest/fake.py`、参照アダプタを中継して誤らせる) で走らせ、終了コードと指摘の種類を返す。
+- **trs の判断を変えるときは、先にこの仕様を直す。** 仕様を直さずに振る舞いを変えると、CI の自己照合が `mismatch` を報告する。
 
 ## ライセンス
 
