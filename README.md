@@ -198,7 +198,7 @@ nix develop -c ruff check  # src/ の注釈: Any と注釈のない引数・戻�
 
 Nix のビルドは `-m "not quint"` のテストだけを走らせる。`nix flake check` は、ビルドに加えて ty と ruff も走らせる。
 
-`.github/workflows/ci.yml` は、PR ごとに `nix flake check`、全テスト、サンドボックス下の `conform`、`selftest/` の検査と自己照合を走らせる。`properties.yml` は、性質のテストを毎晩、新しい例で走らせる。`mutation.yml` は、参照実装の変異を週 1 回走らせる。
+`.github/workflows/ci.yml` は、PR ごとに `nix flake check`、全テスト、サンドボックス下の `conform`、`selftest/` の検査と自己照合を走らせる。`properties.yml` は、性質のテストを毎晩、新しい例で走らせる。`mutation.yml` は週 1 回、参照実装の変異と、trs 自身 (`protocol.py`、`quint/values.py`、`conform.py` の `shrink`) の変異を走らせる。trs 自身の変異体ごとに quint を使わないテストを走らせ、生き残った変異体の差分を artifact に残す。生き残りはテストの弱いところで、ジョブは落とさない。
 
 性質のテスト (`tests/test_properties.py`、生成器は `tests/strategies.py`) は、Hypothesis で入力を生成して、trs の純粋な部分 (観測の形の検査、並べ替え、JSON Schema、Quint の値、縮小) が満たすべき性質を確かめる ([ADR 0012](docs/adr/0012-testing-trs-itself.md))。既定では毎回同じ例を使う (`derandomize`)。PR の失敗は、その PR の変更による。毎晩の実行で失敗したら、表示される `@reproduce_failure` をテストに付けて手元で再現する。
 
