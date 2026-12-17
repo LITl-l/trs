@@ -23,7 +23,7 @@
           src = source;
           build-system = [ pkgs.python3Packages.setuptools ];
           makeWrapperArgs = [ "--prefix" "PATH" ":" (pkgs.lib.makeBinPath ([ pkgs.quint ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.bubblewrap ])) ];
-          nativeCheckInputs = [ pkgs.python3Packages.pytestCheckHook ];
+          nativeCheckInputs = with pkgs.python3Packages; [ pytestCheckHook hypothesis jsonschema ];
           # Integration tests start quint/Apalache; they run in the devShell and CI, not in the sandbox.
           pytestFlags = [ "-m" "not quint" ];
           meta.license = pkgs.lib.licenses.mit;
