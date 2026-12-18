@@ -202,6 +202,14 @@ Nix のビルドは `-m "not quint"` のテストだけを走らせる。`nix fl
 
 性質のテスト (`tests/test_properties.py`、生成器は `tests/strategies.py`) は、Hypothesis で入力を生成して、trs の純粋な部分 (観測の形の検査、並べ替え、JSON Schema、Quint の値、縮小) が満たすべき性質を確かめる ([ADR 0012](docs/adr/0012-testing-trs-itself.md))。既定では毎回同じ例を使う (`derandomize`)。PR の失敗は、その PR の変更による。毎晩の実行で失敗したら、表示される `@reproduce_failure` をテストに付けて手元で再現する。
 
+### 検証用プロジェクト (`validation/`)
+
+会議室の予約サービス (仕様、HTTP サーバーの実装、アダプタ) に trs を利用者と同じ使い方でかけ、埋め込んだ不具合や設計の誤りを見つけるか、実装の変異体を殺せるかを報告にまとめる ([validation/README.md](validation/README.md))。CI にはしない。大きな変更の前後で手で走らせ、`validation/reports/` の報告と比べる。
+
+```sh
+nix run ./validation#validate
+```
+
 ### trs 自身の判断の仕様 (`selftest/`)
 
 `selftest/Conform.qnt` は、アダプタの振る舞い (正しい、形の誤り、未知のタグ、値の違い、答えが変わる、エラー応答、無応答、終了) と、それが起きる場所 (`case` / `step`) ごとに、`trs conform` が報告する終了コードと指摘の種類を決定表にしたものである ([ADR 0012](docs/adr/0012-testing-trs-itself.md))。trs 自身で検査し、照合する。
