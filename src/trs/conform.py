@@ -129,7 +129,8 @@ def shrink[S](steps: list[S], first_mismatch: Callable[[list[S]], int | None]) -
     changed = True
     while changed:
         changed = False
-        for i in range(len(steps) - 1, 0, -1):  # the initial step stays
+        # The initial step stays. So does the last: it is the first mismatch, so without it every step matches.
+        for i in range(len(steps) - 2, 0, -1):
             candidate = steps[:i] + steps[i + 1:]
             j = first_mismatch(candidate)
             if j is not None:  # the model accepts it and it still mismatches

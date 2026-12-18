@@ -55,7 +55,7 @@
         mutation = pkgs.mkShell {
           packages = [ self.packages.${pkgs.stdenv.hostPlatform.system}.trs
                        self.packages.${pkgs.stdenv.hostPlatform.system}.universalmutator
-                       pkgs.python3 ];
+                       (testPython pkgs) ];  # pytest and hypothesis: the trs mutation job runs the tests
         };
       });
 

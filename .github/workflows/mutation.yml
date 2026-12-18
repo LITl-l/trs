@@ -1,6 +1,6 @@
 name: Mutation
 
-# Slow (one conform run per mutant), so it runs weekly and on demand, not per PR.
+# Slow (one conform run or one test run per mutant), so it runs weekly and on demand, not per PR.
 on:
   workflow_dispatch:
   schedule:
@@ -23,3 +23,63 @@ jobs:
       - name: Surviving mutants
         if: always()
         run: cat notkilled.txt || true
+
+  # ADR 0012 step 5: mutate trs itself and see whether its quint-free tests notice. Surviving mutants show
+  # where the tests are weak; they do not fail the job.
+  trs:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: protocol
+            source: src/trs/protocol.py
+          - name: values
+            source: src/trs/quint/values.py
+          - name: shrink
+            source: src/trs/conform.py
+            function: shrink  # the rest of conform.py needs quint, which these tests leave out
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: cachix/install-nix-action@v32.1.0
+      - name: Mutate ${{ matrix.source }} ${{ matrix.function }}
+        env:
+          SOURCE: ${{ matrix.source }}
+          FUNCTION: ${{ matrix.function }}
+        run: |
+          mkdir -p mutants
+          lines=()
+          if [ -n "$FUNCTION" ]; then
+            nix develop .#mutation -c python3 -c '
+          import ast, sys
+          for node in ast.walk(ast.parse(open(sys.argv[1]).read())):
+              if isinstance(node, ast.FunctionDef) and node.name == sys.argv[2]:
+                  print(*range(node.lineno, (node.end_lineno or node.lineno) + 1))
+          ' "$SOURCE" "$FUNCTION" > lines.txt
+            lines=(--lines lines.txt)
+          fi
+          nix develop .#mutation -c mutate "$SOURCE" "${lines[@]}" --mutantDir mutants
+      - name: Run the quint-free tests on each mutant
+        run: |
+          nix develop .#mutation -c analyze_mutants "${{ matrix.source }}" \
+            "python3 -m pytest -q -x -m 'not quint' -p no:cacheprovider" \
+            --mutantDir mutants --timeout 60 --prefix "${{ matrix.name }}"
+      - name: Surviving mutants
+        if: always()
+        env:
+          SOURCE: ${{ matrix.source }}
+          NAME: ${{ matrix.name }}
+        run: |
+          killed=$(wc -l < "$NAME.killed.txt" 2>/dev/null || echo 0)
+          survived=$(wc -l < "$NAME.notkilled.txt" 2>/dev/null || echo 0)
+          echo "$NAME: $killed killed, $survived survived" | tee -a "$GITHUB_STEP_SUMMARY"
+          for m in $(cat "$NAME.notkilled.txt" 2>/dev/null); do
+            diff -u "$SOURCE" "mutants/$m" || true
+          done | tee "$NAME.survivors.diff"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: mutation-${{ matrix.name }}
+          path: |
+            ${{ matrix.name }}.notkilled.txt
+            ${{ matrix.name }}.survivors.diff

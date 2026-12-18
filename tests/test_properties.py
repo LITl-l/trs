@@ -215,22 +215,17 @@ def test_json_of_a_value_does_not_depend_on_set_order(v: Value, rnd: random.Rand
 
 @st.composite
 def mismatching(draw: st.DrawFn):
-    """Steps, and a deterministic oracle: the model rejects some adjacent pairs, and the implementation goes
-    wrong at the first step that completes a pattern (in order, not necessarily adjacent)."""
+    """Steps, and a deterministic oracle over them: the model rejects some adjacent pairs, and whether a prefix
+    mismatches is an arbitrary function of the prefix, so removing a step can move the mismatch earlier."""
     alphabet = st.integers(0, 4)
     rejected = draw(st.sets(st.tuples(alphabet, alphabet), max_size=4))
-    pattern = draw(st.lists(alphabet, min_size=1, max_size=3))
+    salt, every = draw(st.integers()), draw(st.integers(2, 5))
 
     def first_mismatch(steps: list[int]) -> int | None:
         if any((a, b) in rejected for a, b in zip(steps, steps[1:])):
             return None
-        k = 0
-        for i, s in enumerate(steps):
-            if s == pattern[k]:
-                k += 1
-                if k == len(pattern):
-                    return i
-        return None
+        # hash() of a tuple of ints is the same in every run (PYTHONHASHSEED affects only str and bytes).
+        return next((i for i in range(len(steps)) if hash((salt, *steps[: i + 1])) % every == 0), None)
 
     steps = draw(st.lists(alphabet, min_size=1, max_size=12))
     k = first_mismatch(steps)
