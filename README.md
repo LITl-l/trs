@@ -4,6 +4,7 @@ TRS (テスト要求仕様) — 人が所有する振る舞い仕様を検査し
 
 - **設計の検査** (`trs check`, `trs matrix`): 仕様そのものに未定義・重複・空虚な AC・規則違反・不変条件違反・到達しない witness がないか。`trs conform` が状態を持つ流れを再生できるか (下の「ステップと action の対応」)
 - **適合の検査** (`trs conform`, `trs replay`): 実装が仕様どおりに振る舞うか (下の「実装との照合」) — 決定事項は [`docs/adr/`](docs/adr/)
+- **アダプタを書く手がかり** (`trs adapter describe`, `trs adapter init`): 仕様ごとのやり取りの型 (JSON Schema) と、型付きの Python の雛形
 
 ## はじめ方
 
@@ -46,7 +47,7 @@ action step = true
 
 | オプション | 対象 | 意味 |
 |---|---|---|
-| `--main NAME` | `check` / `matrix` / `conform` / `replay` / `adapter describe` | 読むモジュール。既定はファイル名の stem。仕様内に存在する名前でなければならない (無ければ終了コード 2) |
+| `--main NAME` | `check` / `matrix` / `conform` / `replay` / `adapter describe` / `adapter init` | 読むモジュール。既定はファイル名の stem。仕様内に存在する名前でなければならない (無ければ終了コード 2) |
 | `--max-steps N` | `check` / `conform` | `check`: `Inv_*` と `Witness_*` は N ステップまでしか検査しない (既定 10)。それより深い違反や到達は見えない。`conform`: 1 トレースの最大ステップ数 (既定 10) |
 | `--no-verify` | `check` | Apalache を使う検査 (`Inv_*` / `Witness_*`) を飛ばす |
 | `--max-refs N` | `matrix` | 1 行が参照する列がこの数を超えると警告する (既定 4) |
@@ -180,11 +181,38 @@ trs adapter describe spec/Settings.qnt > protocol.schema.json
 | `--max-steps N` | 1 トレースの最大ステップ数 (既定 10) |
 | `--seed N` | トレース生成の seed (既定 0) |
 
+#### 型付きの雛形 (`trs adapter init`)
+
+```sh
+trs adapter init spec/Settings.qnt -o adapter.py
+ty check adapter.py
+```
+
+その仕様のアダプタの雛形を、型付きの Python (3.11 以上、標準ライブラリだけ) で書き出す ([ADR 0011](docs/adr/0011-adapter-scaffold-and-observation-types.md))。雛形は一度だけ生成し、その後は利用者のものとする。既存のファイルは上書きしない (`--force` で上書き、`-o -` で標準出力)。`tests/fixtures/Settings.qnt` から生成したものが [`examples/adapter/settings.py`](examples/adapter/settings.py) にある。
+
+ファイルは上から次の順に並ぶ。埋めるのは 2〜4 で、5 は編集しなくてよい。
+
+1. **仕様の型。** sum 型は `Literal` (payload のある値は `tag` と `value` の `TypedDict`)、レコードと `Observation` は `TypedDict`、集合とリストは `list`、マップは `list[tuple[K, V]]`。
+2. **抽象 → 具体** (`concrete_<型>`): アダプタが受け取る sum 型ごとに、値ごとの `match` と最後の `assert_never`。人がレビューする部分。
+3. **具体 → 抽象**: アダプタが返す sum 型ごとに置く。payload のない sum 型は、値ごとの条件 `means_<型>(v, state)` (値ごとの `match` と `assert_never`) を書けば、`<型>_of(state)` が当てはまるただ 1 つの値を返す。どれにも当てはまらなければ `Unmapped` を返し、trs はそれを仕様にないタグとして `mismatch` にする。2 つ以上当てはまればアダプタのエラーになる。payload のある sum 型は、`<型>_of` を直接書く。
+4. **実装**: `reset`、Quint が記録する action ごとの `do_<action>` (引数はすでに仕様の型)、`observe`、`case`。`case` の前に `reset` は来ないので、`case` は入力の表す状態を自分で作る。
+5. **プロトコル**: JSON Lines の読み書き、受け取った値の検査 (`parse_<型>`。仕様の形でなければアダプタのエラー)、`step` の action による振り分け。
+
+埋める前に動かすと、最初に届いた箇所の `NotImplementedError` がアダプタのエラーになり、`conform` は終了コード 2 で止まる。
+
+`ty check` は、次の誤りを実行前に見つける。
+
+- 対応の抜け (`match` に値の分岐がなく、`assert_never` に届く)
+- 観測の欄の型の誤り (`"saved": 0`)
+- 仕様にないタグ (`"ui": "Loading"`。仕様にない状態を返すときは `Unmapped("loading")`)
+
+仕様が変わっても雛形は作り直さない。食い違いは、`conform` の形の検査 (終了コード 2) と `ty check` が見つける。オプションの `--main` / `--traces` / `--max-steps` / `--seed` は `describe` と同じ。
+
 ## CI
 
 [`examples/ci/github-actions.yml`](examples/ci/github-actions.yml) を `.github/workflows/` に置き、`SPEC`、`ADAPTER`、`IMPL` を書き換える。
 
-- 毎回の PR: `trs check` と `trs conform` (サンドボックスと決定性の確認は既定で有効)。不一致があれば、縮めた反例を artifact として保存する。
+- 毎回の PR: `trs check` と `trs conform` (サンドボックスと決定性の確認は既定で有効)。アダプタが `trs adapter init` の Python なら、その前に `ty check` (`ADAPTER_SRC`)。不一致があれば、縮めた反例を artifact として保存する。
 - 手動実行 (`workflow_dispatch`) のときだけ、universalmutator で実装を変異させ、変異体ごとに `trs conform` を走らせる。変異体が残れば、照合が弱いところがある。universalmutator は trs の flake にある (`nix shell github:LITl-l/trs#universalmutator`)。
 
 ## 開発
