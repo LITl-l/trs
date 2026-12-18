@@ -6,3 +6,4 @@ docs/superpowers/
 __pycache__/
 *.egg-info/
 .pytest_cache/
+validation-report.md
