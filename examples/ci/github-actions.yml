@@ -9,6 +9,7 @@ on:
 env:
   SPEC: spec/Settings.qnt          # the Quint spec
   ADAPTER: python3 adapter.py      # command that starts the adapter
+  ADAPTER_SRC: adapter.py          # a Python adapter from `trs adapter init` (type check only)
   IMPL: src/settings.py            # implementation file to mutate (mutation job only)
 
 jobs:
@@ -22,6 +23,10 @@ jobs:
       # Pin a revision (github:LITl-l/trs/<rev>) so that trs changes do not land unannounced.
       - name: Design check
         run: nix run github:LITl-l/trs -- check "$SPEC"
+      # A value left out of a mapping, or a field of the wrong type, fails here before conform runs.
+      # Drop this step if the adapter is not the typed Python that `trs adapter init` writes.
+      - name: Adapter types
+        run: nix shell nixpkgs#ty -c ty check "$ADAPTER_SRC"
       - name: Conformance
         run: nix run github:LITl-l/trs -- conform "$SPEC" --adapter "$ADAPTER" --record trs-counterexamples
       - uses: actions/upload-artifact@v7.0.2

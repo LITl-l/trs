@@ -1,6 +1,7 @@
 """`trs adapter describe`: the adapter protocol of one spec, as JSON Schema 2020-12 (ADR 0011)."""
 
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from trs.adapter import PROTOCOL_VERSION
@@ -8,7 +9,7 @@ from trs.conform import has_stateful, has_stateless
 from trs.errors import QuintError
 from trs.jsondata import Json, JsonObject
 from trs.model import actions, target
-from trs.protocol import args_type, decide_type, input_type, json_schema, observation_type
+from trs.protocol import Record, args_type, decide_type, input_type, json_schema, observation_type
 from trs.quint.ir import Module
 from trs.quint.itf import generate_traces, load_steps
 
@@ -25,8 +26,20 @@ def _reply(observation: JsonObject, description: str) -> JsonObject:
             "description": description}
 
 
-def _steps(spec: Path, mod: Module, traces: int, max_steps: int, seed: int, quint: str) -> list[JsonObject]:
-    """One schema per (action name, arg names) the generated traces send, then the unseen actions with arguments."""
+@dataclass(frozen=True)
+class StepKind:
+    """One kind of `step` request: an action name as Quint records it, with the names of its args."""
+    action: str           # what the adapter receives
+    args: Record          # the parameters of `replayed`, with their types
+    replayed: str         # the model's action that replays it
+    seen: bool            # False: no generated trace had it (an action with parameters, listed so as not to miss it)
+
+
+def step_kinds(spec: Path, mod: Module, traces: int, max_steps: int, seed: int, quint: str) -> list[StepKind]:
+    """What the generated traces send as (action name, arg names), then the unseen actions with arguments.
+
+    Collected from traces, not read from the IR: which name Quint records depends on how the spec is written
+    (ADR 0010)."""
     seen: dict[tuple[str, tuple[str, ...]], str] = {}  # what Quint records -> the action that replays it
     with tempfile.TemporaryDirectory(prefix="trs-") as tmp:
         for path in generate_traces(spec, mod.name, traces, max_steps, seed, Path(tmp), quint):
@@ -37,18 +50,26 @@ def _steps(spec: Path, mod: Module, traces: int, max_steps: int, seed: int, quin
                         seen[key] = target(mod, step)
                     except QuintError as e:  # conform could not replay it either
                         raise QuintError(f"{e} (`trs check` reports this as unreplayable)") from None
-    schemas: list[JsonObject] = []
-    for (action, _), replayed in sorted(seen.items()):
-        note = None if action == replayed else f"the model replays this step with {replayed}"
-        schemas.append(_message("step", {"action": {"const": action}, "args": json_schema(args_type(mod, replayed))},
-                                note))
+    kinds = [StepKind(action, args_type(mod, replayed), replayed, True)
+             for (action, _), replayed in sorted(seen.items())]
     replayed_by = set(seen.values())
-    for name, params in sorted(actions(mod).items()):
-        if params and name not in replayed_by:
-            schemas.append(_message(
-                "step", {"action": {"const": name}, "args": json_schema(args_type(mod, name))},
-                f"not seen in the generated traces ({traces} traces, seed {seed}, up to {max_steps} steps): "
-                "Quint may record this step under another action name"))
+    kinds += [StepKind(name, args_type(mod, name), name, False)
+              for name, params in sorted(actions(mod).items()) if params and name not in replayed_by]
+    return kinds
+
+
+def unseen_note(traces: int, max_steps: int, seed: int) -> str:
+    return (f"not seen in the generated traces ({traces} traces, seed {seed}, up to {max_steps} steps): "
+            "Quint may record this step under another action name")
+
+
+def _steps(spec: Path, mod: Module, traces: int, max_steps: int, seed: int, quint: str) -> list[JsonObject]:
+    """One schema per kind of step request."""
+    schemas: list[JsonObject] = []
+    for k in step_kinds(spec, mod, traces, max_steps, seed, quint):
+        note = (unseen_note(traces, max_steps, seed) if not k.seen
+                else None if k.action == k.replayed else f"the model replays this step with {k.replayed}")
+        schemas.append(_message("step", {"action": {"const": k.action}, "args": json_schema(k.args)}, note))
     return schemas
 
 

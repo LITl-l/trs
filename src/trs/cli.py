@@ -20,6 +20,7 @@ from trs.matrix import build_matrix
 from trs.quint.ir import Module, load_ir, module_of
 from trs.quint.itf import generate_traces, load_steps, write_trace
 from trs.sandbox import usable, wrap
+from trs.scaffold import scaffold
 
 
 def _report(found: list[Finding], noun: str) -> int:
@@ -98,6 +99,19 @@ def _conform(args: argparse.Namespace, mod: Module) -> int:
     return _report(found, "finding(s)")
 
 
+def _init(args: argparse.Namespace, mod: Module) -> int:
+    to_stdout = str(args.output) == "-"
+    if not to_stdout and args.output.exists() and not args.force:
+        raise FileExistsError(f"{args.output} exists: the scaffold is written once (pass --force to overwrite it)")
+    text = scaffold(args.spec, mod, args.traces, args.max_steps, args.seed)
+    if to_stdout:
+        sys.stdout.write(text)
+        return 0
+    args.output.write_text(text, encoding="utf-8")
+    print(f"wrote {args.output}: fill in the TODOs from the top, then run `ty check {args.output}`", file=sys.stderr)
+    return 0
+
+
 def _replay(args: argparse.Namespace, mod: Module) -> int:
     steps = load_steps(args.trace)  # before bwrap: it creates a missing bind target on the real filesystem
     siblings = sorted(args.trace.resolve().parent.glob("*.itf.json"))  # records hold model states
@@ -160,6 +174,16 @@ def main(argv: list[str] | None = None) -> int:
     desc.add_argument("--traces", type=int, default=20, help="generated traces to collect step actions from")
     desc.add_argument("--max-steps", type=int, default=10, help="maximum steps per trace")
     desc.add_argument("--seed", type=int, default=0, help="seed for trace generation (default 0: the same output)")
+    init = adapter_sub.add_parser("init", help="write a typed adapter scaffold for the spec (once: then it is yours)")
+    init.add_argument("spec", type=Path)
+    init.add_argument("--main", help="module name (default: file stem)")
+    init.add_argument("--lang", choices=["python"], default="python", help="language of the scaffold (python)")
+    init.add_argument("-o", "--output", type=Path, default=Path("adapter.py"),
+                      help="file to write (default adapter.py; - for stdout)")
+    init.add_argument("--force", action="store_true", help="overwrite the output file if it exists")
+    init.add_argument("--traces", type=int, default=20, help="generated traces to collect step actions from")
+    init.add_argument("--max-steps", type=int, default=10, help="maximum steps per trace")
+    init.add_argument("--seed", type=int, default=0, help="seed for trace generation (default 0: the same output)")
 
     args = parser.parse_args(argv)
     try:
@@ -173,6 +197,8 @@ def main(argv: list[str] | None = None) -> int:
             return _conform(args, mod)
         if args.cmd == "replay":
             return _replay(args, mod)
+        if args.cmd == "adapter" and args.adapter_cmd == "init":
+            return _init(args, mod)
         if args.cmd == "adapter":
             schema = describe(args.spec, mod, args.traces, args.max_steps, args.seed)
             print(json.dumps(schema, ensure_ascii=False, indent=2))
