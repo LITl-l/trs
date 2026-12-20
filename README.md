@@ -43,6 +43,11 @@ action step = true
 
 `acId` は `str` を返す。`@rule` の docstring は規則 ID から始める (`/// @rule R-01 ...`)。
 
+`Inv_*` と `Witness_*` の検査の前に、trs は 2 つの不変条件を流し、結果が意味を持つことを確かめる ([ADR 0013](docs/adr/0013-check-canaries.md))。
+
+- `false` が違反になること (canary)。成り立てば、検査器が不変条件を評価していないので終了コード 2。`init` に状態が 1 つもなければ `[deadlock] init` を報告する (どの `Inv_*` も調べる状態がないまま成り立つため)。
+- `true` が成り立つこと。`--max-steps` の長さの経路が 1 本もなければ (すべての経路が途中で止まれば) `[deadlock] step: no path takes 10 steps: every one stops after 3, ...` を報告し、`Inv_*` と `Witness_*` の指摘の「N ステップ以内」を実際に調べた長さにする。終わりのある流れなら、`--max-steps` を短くするか、終わった状態で足踏みする遷移を `step` に足す。
+
 ## オプション
 
 | オプション | 対象 | 意味 |

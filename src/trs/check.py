@@ -1,5 +1,6 @@
 """Design findings for a Quint spec (ADR 0002 / 0003)."""
 
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -96,7 +97,18 @@ def static_findings(spec: Path, mod: Module, quint: str = "quint") -> list[Findi
     return found
 
 
-def run_verify(spec: Path, main: str, invariant: str, max_steps: int, quint: str = "quint", timeout: float = 600) -> str:
+@dataclass(frozen=True)
+class Verdict:
+    outcome: str              # holds | violated | deadlock
+    steps: int | None = None  # deadlock: the steps every path takes before none can go on (-1: init has no state)
+
+
+_STEP = re.compile(r"^Step (\d+):", re.MULTILINE)
+
+
+def verify(spec: Path, main: str, invariant: str, max_steps: int, quint: str = "quint", timeout: float = 600) -> Verdict:
+    """Apalache on one invariant. A deadlock is not a violation: it means no path is `max_steps` long, and Apalache
+    reports it with the same `[violation]` (ADR 0013)."""
     # Apalache writes _apalache-out/ into cwd, so run it in a throwaway directory.
     with tempfile.TemporaryDirectory() as tmp:
         proc = subprocess.run(
@@ -106,22 +118,50 @@ def run_verify(spec: Path, main: str, invariant: str, max_steps: int, quint: str
         )
     out = proc.stdout + proc.stderr
     if proc.returncode == 0 and "[ok]" in out:
-        return "holds"
+        return Verdict("holds")
+    if "reached a deadlock" in out:
+        steps = [int(n) for n in _STEP.findall(out)]
+        return Verdict("deadlock", max(steps) - 1 if steps else None)  # Step 0 is init
     if "[violation]" in out:
-        return "violated"
+        return Verdict("violated")
     raise QuintError(f"quint verify failed for {invariant!r} (exit {proc.returncode}):\n{out[-2000:]}")
 
 
+def run_verify(spec: Path, main: str, invariant: str, max_steps: int, quint: str = "quint", timeout: float = 600) -> str:
+    return verify(spec, main, invariant, max_steps, quint, timeout).outcome
+
+
 def dynamic_findings(spec: Path, mod: Module, max_steps: int = 10, quint: str = "quint") -> list[Finding]:
+    """Inv_* and Witness_*, after two runs that show the results mean something (ADR 0013): the canary `false` must
+    be violated (the checker evaluates invariants, and init has a state), and `true` must hold (some path is
+    `max_steps` long, so the checks reach that depth)."""
     names = [d.name for d in mod.decls if d.kind == "def"]
-    found: list[Finding] = []
+    invariants = [n for n in names if n.startswith("Inv_")]
+    witnesses = [n for n in names if n.startswith("Witness_")]
+    if not (invariants or witnesses):
+        return []
     # Sequential on purpose: Apalache's server binds a fixed port.
-    for name in (n for n in names if n.startswith("Inv_")):
-        if run_verify(spec, mod.name, name, max_steps, quint) != "holds":
-            found.append(Finding("invariant", name, f"violated within {max_steps} steps"))
-    for name in (n for n in names if n.startswith("Witness_")):
+    canary = verify(spec, mod.name, "false", max_steps, quint)
+    if canary.outcome == "holds":
+        raise QuintError("canary: quint verify reports the invariant `false` as holding, so it does not check "
+                         "invariants: Inv_* and Witness_* results would mean nothing")
+    if canary.outcome == "deadlock":
+        return [Finding("deadlock", "init", "init has no state: every Inv_* would hold and no Witness_* be reached")]
+    depth = verify(spec, mod.name, "true", max_steps, quint)
+    found: list[Finding] = []
+    reach = max_steps
+    if depth.outcome == "deadlock":
+        reach = depth.steps if depth.steps is not None else 0
+        found.append(Finding("deadlock", "step", f"no path takes {max_steps} steps: every one stops after "
+                                                 f"{reach}, so Inv_* and Witness_* are checked only that far"))
+    elif depth.outcome != "holds":
+        raise QuintError(f"quint verify reports the invariant `true` as {depth.outcome}")
+    for name in invariants:
+        if run_verify(spec, mod.name, name, max_steps, quint) == "violated":  # a deadlock is reported above
+            found.append(Finding("invariant", name, f"violated within {reach} steps"))
+    for name in witnesses:
         if run_verify(spec, mod.name, f"not({name})", max_steps, quint) != "violated":
-            found.append(Finding("witness", name, f"not reachable within {max_steps} steps"))
+            found.append(Finding("witness", name, f"not reachable within {reach} steps"))
     return found
 
 
