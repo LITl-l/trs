@@ -166,4 +166,15 @@ module Booking {
   val Witness_Conflict: bool = last == Did(Conflict)
   /// @ac UC-02/AC-正常-002 管理者が他人の予約を取り消した
   val Witness_AdminOverride: bool = overridden
+
+  // ---------- 具体例: 人が書く手順と、その答え (ADR 0014) ----------
+  /// UC-01/AC-正常-001 取り消した枠は、ほかの人が予約できる
+  ///   @basis SRC-1 §2.1, §2.2
+  run Example_ReuseAfterCancel =
+    init.then(reserve(Alice, R1, Morning)).then(cancel(Alice, R1, Morning)).then(reserve(Bob, R1, Morning))
+      .expect(table.get((R1, Morning)) == By(Bob))
+  /// 誤答: 取り消したあとも、枠は元の人のもの
+  run Twin_CancelKeepsOwner =
+    init.then(reserve(Alice, R1, Morning)).then(cancel(Alice, R1, Morning))
+      .expect(table.get((R1, Morning)) == By(Alice))
 }

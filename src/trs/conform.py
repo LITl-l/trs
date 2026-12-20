@@ -205,14 +205,16 @@ class StatefulResult:
 
 
 def stateful_findings(spec: Path, mod: Module, adapter: Adapter, traces: list[Path],
-                      quint: str = "quint", result: StatefulResult | None = None) -> StatefulResult:
-    """Compare each trace; with `result`, add to it (counterexamples stay unique by their steps)."""
+                      quint: str = "quint", result: StatefulResult | None = None,
+                      named: Sequence[tuple[str, list[Step]]] = ()) -> StatefulResult:
+    """Compare each trace, then each of `named` (the spec's examples); with `result`, add to it (counterexamples
+    stay unique by their steps)."""
     probes = witnesses(mod)
     if result is None:
         result = StatefulResult([], [], dict.fromkeys(probes, 0), 0)
     seen = {_key(cx) for cx in result.counterexamples}
-    for path in traces:
-        name, steps = path.name.removesuffix(".itf.json"), load_steps(path)
+    runs = [(path.name.removesuffix(".itf.json"), load_steps(path)) for path in traces] + list(named)
+    for name, steps in runs:
         nd = _nondeterminism(mod, adapter, name, steps)
         if nd is not None:  # shrinking assumes replay is deterministic
             result.unstable.append(nd)

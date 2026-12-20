@@ -14,7 +14,7 @@ trs は flake input (`path:..`) として参照する。作業ツリーの trs �
 
 | ファイル | 役割 |
 |---|---|
-| `spec/Booking.qnt` | 仕様。決定表 (権限 × 操作 × 枠の状態 → 結果) と、それを遷移に使う予約表の流れ |
+| `spec/Booking.qnt` | 仕様。決定表 (権限 × 操作 × 枠の状態 → 結果) と、それを遷移に使う予約表の流れ。取り消した枠の再予約を具体例 (`Example_ReuseAfterCancel`) と誤答 (`Twin_CancelKeepsOwner`) で固定している (ADR 0014) |
 | `app/server.py` | 実装。標準ライブラリの HTTP サーバー。リクエストを 1 つずつ処理する |
 | `adapter.py` | アダプタ。`trs adapter describe` の出力から書いた。抽象的な値と HTTP の対応をファイルの先頭にまとめ、`ty check` で検査できる型を付けている |
 | `validate.py` | 下の手順を順に行い、報告を書く |

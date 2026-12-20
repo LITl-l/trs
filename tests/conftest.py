@@ -37,6 +37,19 @@ def mutate() -> Callable[[Path, str, str], Path]:
     return _mutate
 
 
+@pytest.fixture
+def drop_examples() -> Callable[[Path], Path]:
+    """Remove the fixture's `run Example_*` / `run Twin_*` block: for tests about what the generated traces alone
+    reach (an example reaches Witness_RetrySaved every time)."""
+    def _drop(spec: Path) -> Path:
+        text = spec.read_text(encoding="utf-8")
+        start = text.index("  // ---------- 具体例")
+        spec.write_text(text[:start].rstrip() + "\n}\n", encoding="utf-8")
+        return spec
+
+    return _drop
+
+
 ADAPTERS = Path(__file__).parent / "adapters"
 
 

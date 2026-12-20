@@ -16,6 +16,7 @@ from trs.conform import (Unreproducible, check_trace, has_stateful, has_stateles
                          stateless_findings)
 from trs.describe import describe
 from trs.errors import QuintError
+from trs.examples import example_findings, example_traces
 from trs.matrix import build_matrix
 from trs.quint.ir import Module, load_ir, module_of
 from trs.quint.itf import generate_traces, load_steps, write_trace
@@ -71,7 +72,10 @@ def _conform(args: argparse.Namespace, mod: Module) -> int:
                 print("stateless: skipped (no decide / ALL_INPUTS)")
             if has_stateful(mod):
                 traces = generate_traces(args.spec, mod.name, args.traces, args.max_steps, seed, Path(tmp))
-                result = stateful_findings(args.spec, mod, adapter, traces)
+                named = example_traces(args.spec, mod, traces)
+                if named:
+                    print(f"examples: {', '.join(n for n, _ in named)} (compared after the generated traces)")
+                result = stateful_findings(args.spec, mod, adapter, traces, named=named)
                 for w, hits in sorted(result.reached.items()):
                     print(f"coverage: {w} {hits}/{result.checked} traces")
                 unreached = [w for w, hits in sorted(result.reached.items()) if hits == 0]
@@ -203,7 +207,8 @@ def main(argv: list[str] | None = None) -> int:
             schema = describe(args.spec, mod, args.traces, args.max_steps, args.seed)
             print(json.dumps(schema, ensure_ascii=False, indent=2))
             return 0
-        found = static_findings(args.spec, mod) + replay_findings(args.spec, mod, max_steps=args.max_steps)
+        found = (static_findings(args.spec, mod) + replay_findings(args.spec, mod, max_steps=args.max_steps)
+                 + example_findings(args.spec, mod))
         if not args.no_verify:
             found += dynamic_findings(args.spec, mod, max_steps=args.max_steps)
         return _report(found, "finding(s)")

@@ -97,7 +97,7 @@ def test_conform_clean_adapter_exits_zero(settings_spec, settings_adapter, ungua
     assert code == 0
     assert out.startswith("seed: 7\n")
     assert out.rstrip().endswith("0 finding(s)")
-    assert re.search(r"^coverage: Witness_RetrySaved [1-9]\d*/5 traces$", out, re.M)
+    assert re.search(r"^coverage: Witness_RetrySaved [1-9]\d*/6 traces$", out, re.M)  # 5 traces and the example
 
 
 @pytest.mark.quint
@@ -205,7 +205,9 @@ def test_conform_reports_nondeterminism_and_exits_one(settings_spec, settings_ad
 
 
 @pytest.mark.quint
-def test_conform_reports_an_unexercised_witness_and_exits_one(settings_spec, settings_adapter, unguarded, capsys):
+def test_conform_reports_an_unexercised_witness_and_exits_one(settings_spec, settings_adapter, unguarded, capsys,
+                                                              drop_examples):
+    drop_examples(settings_spec)
     cmd = shlex.join(settings_adapter())
     code = main(unguarded(["conform", str(settings_spec), "--adapter", cmd, "--seed", "7", "--traces", "3",
                            "--max-steps", "4"]))
@@ -217,7 +219,9 @@ def test_conform_reports_an_unexercised_witness_and_exits_one(settings_spec, set
 
 
 @pytest.mark.quint
-def test_conform_searches_for_the_witness_the_traces_missed(settings_spec, settings_adapter, unguarded, capsys):
+def test_conform_searches_for_the_witness_the_traces_missed(settings_spec, settings_adapter, unguarded, capsys,
+                                                            drop_examples):
+    drop_examples(settings_spec)
     cmd = shlex.join(settings_adapter())
     code = main(unguarded(["conform", str(settings_spec), "--adapter", cmd, "--seed", "7", "--traces", "3",
                            "--max-steps", "10"]))
@@ -229,7 +233,9 @@ def test_conform_searches_for_the_witness_the_traces_missed(settings_spec, setti
 
 
 @pytest.mark.quint
-def test_conform_without_search_reports_the_witness_unexercised(settings_spec, settings_adapter, unguarded, capsys):
+def test_conform_without_search_reports_the_witness_unexercised(settings_spec, settings_adapter, unguarded, capsys,
+                                                                drop_examples):
+    drop_examples(settings_spec)
     cmd = shlex.join(settings_adapter())
     code = main(unguarded(["conform", str(settings_spec), "--adapter", cmd, "--seed", "7", "--traces", "3",
                            "--max-steps", "10", "--search-samples", "0"]))
