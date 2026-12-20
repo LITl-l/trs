@@ -21,6 +21,7 @@ from trs.matrix import build_matrix
 from trs.quint.ir import Module, load_ir, module_of
 from trs.quint.itf import generate_traces, load_steps, write_trace
 from trs.sandbox import usable, wrap
+from trs.mutate import mutate
 from trs.scaffold import scaffold
 
 
@@ -103,6 +104,24 @@ def _conform(args: argparse.Namespace, mod: Module) -> int:
     return _report(found, "finding(s)")
 
 
+def _mutate(args: argparse.Namespace, mod: Module) -> int:
+    r = mutate(args.spec, mod, args.jobs, args.verify, args.max_steps)
+    print(f"mutants: {r.mutants}" + (f" ({len(r.invalid)} not valid Quint, skipped)" if r.invalid else ""))
+    kinds: dict[str, int] = {}
+    for _, ks in r.killed:
+        for k in ks:
+            kinds[k] = kinds.get(k, 0) + 1
+    print(f"killed: {len(r.killed)}" + (f" (by {', '.join(f'{k} {n}' for k, n in sorted(kinds.items()))})"
+                                        if kinds else ""))
+    for m, why in r.stopped:
+        print(f"  [stopped] line {m.line} {m.what}: the check failed on it ({why})")
+    checks = "static checks and examples" + (", Inv_* and Witness_*" if args.verify else "")
+    print(f"survived: {len(r.survived)} (no {checks} noticed)")
+    for m in r.survived:
+        print(f"  [survivor] line {m.line} {m.what}")
+    return 0
+
+
 def _init(args: argparse.Namespace, mod: Module) -> int:
     to_stdout = str(args.output) == "-"
     if not to_stdout and args.output.exists() and not args.force:
@@ -170,6 +189,14 @@ def main(argv: list[str] | None = None) -> int:
     replay.add_argument("--no-sandbox", action="store_true",
                         help="run the adapter without bubblewrap (it can then read the spec and records)")
 
+    mut = sub.add_parser("mutate", help="report the parts of the spec no check pins down (a report: exits 0)")
+    mut.add_argument("spec", type=Path)
+    mut.add_argument("--main", help="module name (default: file stem)")
+    mut.add_argument("--jobs", type=int, default=4, help="mutants checked at once (default 4)")
+    mut.add_argument("--verify", action="store_true",
+                     help="check the survivors with Inv_* and Witness_* too (Apalache; slow)")
+    mut.add_argument("--max-steps", type=int, default=10, help="with --verify: Apalache's maximum steps")
+
     adapter = sub.add_parser("adapter", help="help writing an adapter for a spec")
     adapter_sub = adapter.add_subparsers(dest="adapter_cmd", required=True)
     desc = adapter_sub.add_parser("describe", help="print the spec's adapter protocol as JSON Schema")
@@ -201,6 +228,8 @@ def main(argv: list[str] | None = None) -> int:
             return _conform(args, mod)
         if args.cmd == "replay":
             return _replay(args, mod)
+        if args.cmd == "mutate":
+            return _mutate(args, mod)
         if args.cmd == "adapter" and args.adapter_cmd == "init":
             return _init(args, mod)
         if args.cmd == "adapter":

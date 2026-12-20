@@ -3,6 +3,7 @@
 TRS (テスト要求仕様) — 人が所有する振る舞い仕様を検査し、実装がその仕様に沿っているかを確かめるツール。
 
 - **設計の検査** (`trs check`, `trs matrix`): 仕様そのものに未定義・重複・空虚な AC・規則違反・不変条件違反・到達しない witness がないか。具体例が成り立ち、誤答が拒否されるか。`trs conform` が状態を持つ流れを再生できるか (下の「ステップと action の対応」)
+- **仕様の押さえ具合** (`trs mutate`): AC の答え・条件・状態の更新を 1 か所ずつ変えて、どの検査も気づかない部分を報告する (下の「仕様のミューテーション」)
 - **適合の検査** (`trs conform`, `trs replay`): 実装が仕様どおりに振る舞うか (下の「実装との照合」) — 決定事項は [`docs/adr/`](docs/adr/)
 - **アダプタを書く手がかり** (`trs adapter describe`, `trs adapter init`): 仕様ごとのやり取りの型 (JSON Schema) と、型付きの Python の雛形
 
@@ -71,13 +72,37 @@ run Twin_ViewerSaves = initWith(Viewer, Change).then(edit).then(save).then(respo
   - `[twin] Twin_X: step 2 save is not enabled: ...` — `expect` の前で止まる誤答は、拒否したことにならない
 - `trs conform`: `Example_*` の手順を、生成したトレースのあとに毎回アダプタへ送り、ステップごとに比べる (決定性の確認と縮小も同じ)。action の名前は、Quint がトレースに記録する名前で送る (`initWith(Editor, Change)` は `init` として届く)。
 
+### 仕様のミューテーション (`trs mutate`)
+
+検査が仕様のどこを押さえているかを見る ([ADR 0015](docs/adr/0015-spec-mutation.md))。仕様を 1 か所だけ変えたミュータントを作り、`trs check` が新しい指摘を出すか (killed) 出さないか (survivor) を調べる。
+
+```sh
+trs mutate specs/PBI-123/Settings.qnt            # 静的な検査と具体例で調べる
+trs mutate specs/PBI-123/Settings.qnt --verify   # survivor を Inv_* と Witness_* でも調べる (遅い)
+```
+
+```
+mutants: 18
+killed: 15 (by example 11, overlap 4, rule 1, twin 4)
+survived: 3 (no static checks and examples noticed)
+  [survivor] line 74 post ViewerDenied: Rejected -> KeptWithError
+  [survivor] line 146 respond: hadError' = hadError instead of `true`
+  [survivor] line 147 respond: ui' = ui instead of `Denied`
+```
+
+- 変えるのは 3 種類: `post` の答え (ほかの構成子へ)、`pre` の条件 (`and` の 1 つを除く)、`action` の更新 (`x' = 式` を `x' = x` へ。`init` と、`init` が呼ぶ action は除く)。`decide`、規則、`Inv_*` などの検査の側は変えない。
+- survivor は、その部分が変わっても気づく検査がない、ということである。具体例・誤答・規則・不変条件を足す場所の候補になる。わざと決めていない部分なら、そのままでよい。
+- 報告なので、survivor があっても終了コードは `0` (仕様か道具のエラーは `2`)。`quint compile` が通らないミュータントは数えるが調べない。
+
 ## オプション
 
 | オプション | 対象 | 意味 |
 |---|---|---|
-| `--main NAME` | `check` / `matrix` / `conform` / `replay` / `adapter describe` / `adapter init` | 読むモジュール。既定はファイル名の stem。仕様内に存在する名前でなければならない (無ければ終了コード 2) |
-| `--max-steps N` | `check` / `conform` | `check`: `Inv_*` と `Witness_*` は N ステップまでしか検査しない (既定 10)。それより深い違反や到達は見えない。`conform`: 1 トレースの最大ステップ数 (既定 10) |
+| `--main NAME` | `check` / `matrix` / `conform` / `replay` / `mutate` / `adapter describe` / `adapter init` | 読むモジュール。既定はファイル名の stem。仕様内に存在する名前でなければならない (無ければ終了コード 2) |
+| `--max-steps N` | `check` / `conform` / `mutate` | `check` と `mutate --verify`: `Inv_*` と `Witness_*` は N ステップまでしか検査しない (既定 10)。それより深い違反や到達は見えない。`conform`: 1 トレースの最大ステップ数 (既定 10) |
 | `--no-verify` | `check` | Apalache を使う検査 (`Inv_*` / `Witness_*`) を飛ばす |
+| `--verify` | `mutate` | survivor を `Inv_*` と `Witness_*` でも調べる (Apalache。1 つずつ) |
+| `--jobs N` | `mutate` | 同時に調べるミュータントの数 (既定 4) |
 | `--max-refs N` | `matrix` | 1 行が参照する列がこの数を超えると警告する (既定 4) |
 
 ## 実装との照合 (`trs conform`)
