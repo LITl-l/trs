@@ -22,13 +22,24 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Pin a revision (github:LITl-l/trs/<rev>) so that trs changes do not land unannounced.
       - name: Design check
-        run: nix run github:LITl-l/trs -- check "$SPEC"
+        run: nix run github:LITl-l/trs -- check "$SPEC" --json trs-check.json
       # A value left out of a mapping, or a field of the wrong type, fails here before conform runs.
       # Drop this step if the adapter is not the typed Python that `trs adapter init` writes.
       - name: Adapter types
         run: nix shell nixpkgs#ty -c ty check "$ADAPTER_SRC"
       - name: Conformance
-        run: nix run github:LITl-l/trs -- conform "$SPEC" --adapter "$ADAPTER" --record trs-counterexamples
+        run: nix run github:LITl-l/trs -- conform "$SPEC" --adapter "$ADAPTER" --record trs-counterexamples --json trs-conform.json
+      # What the steps above checked, compared, assumed and left out, on the run's summary page.
+      - name: Report
+        if: always()
+        run: |
+          args=()
+          for k in check conform; do
+            if [ -f "trs-$k.json" ]; then args+=("--$k" "trs-$k.json"); fi
+          done
+          if [ ${#args[@]} -gt 0 ]; then
+            nix run github:LITl-l/trs -- report "$SPEC" "${args[@]}" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v7.0.2
         if: failure()
         with:

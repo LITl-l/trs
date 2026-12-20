@@ -16,10 +16,10 @@ from pathlib import Path
 from trs.check import Finding, dynamic_findings, static_findings
 from trs.errors import QuintError
 from trs.examples import example_findings
-from trs.model import actions, state_vars
+from trs.model import reached_actions, state_vars
 from trs.protocol import Sum, type_of
 from trs.quint.ir import Module, load_ir, module_of
-from trs.jsondata import Json, obj
+from trs.jsondata import obj
 
 _OPEN, _CLOSE = "([{", ")]}"
 
@@ -179,26 +179,7 @@ def _pre_mutants(src: str) -> list[Mutant]:
 
 def _init_actions(mod: Module) -> set[str]:
     """`init` and the actions it calls: dropping an update there leaves a variable without a value."""
-    known = actions(mod)
-    found, todo = set(), ["init"]
-    while todo:
-        name = todo.pop()
-        if name in found or name not in mod.defs:
-            continue
-        found.add(name)
-
-        def walk(node: Json) -> None:
-            if isinstance(node, list):
-                for n in node:
-                    walk(n)
-            elif isinstance(node, dict):
-                ref = node.get("opcode") if node.get("kind") == "app" else node.get("name")
-                if isinstance(ref, str) and ref in known:
-                    todo.append(ref)
-                for v in node.values():
-                    walk(v)
-        walk(mod.defs[name].node.get("expr"))
-    return found
+    return reached_actions(mod, ["init"])
 
 
 def _update_mutants(src: str, mod: Module) -> list[Mutant]:

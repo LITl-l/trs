@@ -8,7 +8,7 @@ from trs.adapter import Adapter, AdapterError
 from trs.check import Finding
 from trs.errors import QuintError
 from trs.jsondata import Json, JsonObject
-from trs.model import ModelRun, observed_vars, run_model, witnesses
+from trs.model import ModelRun, observed_vars, run_model, target, witnesses
 from trs.protocol import Type, decide_type, normalize, observation_type, shape_error, unknown_tags
 from trs.quint.ir import Module
 from trs.quint.itf import Step, load_steps, search_trace
@@ -27,7 +27,13 @@ def _case(pair: Value) -> tuple[Value, Value]:
 
 
 def stateless_findings(spec: Path, mod: Module, adapter: Adapter, quint: str = "quint") -> list[Finding]:
-    # Every input, not a sample: ALL_INPUTS enumerates the whole (finite) input space.
+    return stateless_check(spec, mod, adapter, quint)[0]
+
+
+def stateless_check(spec: Path, mod: Module, adapter: Adapter, quint: str = "quint") -> tuple[list[Finding], int]:
+    """The findings, and how many inputs were compared.
+
+    Every input, not a sample: ALL_INPUTS enumerates the whole (finite) input space."""
     (text,) = evaluate(spec, mod.name, ["ALL_INPUTS.map(i => (i, decide(i)))"], quint)
     pairs = parse(text)
     if not isinstance(pairs, QSet):
@@ -49,7 +55,7 @@ def stateless_findings(spec: Path, mod: Module, adapter: Adapter, quint: str = "
         elif canonical(expected) != canonical(a):  # not ==: Python has 0 == False
             found.append(Finding("mismatch", where, f"oracle {canonical(expected)} != observed {canonical(a)}"
                                  + _unknown_note(unknown_tags(shape, a))))
-    return found
+    return found, len(cases)
 
 
 def _checked(shape: Type, observation: Json, where: str) -> Json:
@@ -183,6 +189,9 @@ class StatefulResult:
     searched: int = 0         # model samples spent per unreached Witness_* (0: no search ran)
     found: dict[str, Path] = field(default_factory=dict)  # Witness_* -> the searched trace that reached it
     uncompared: dict[str, Path] = field(default_factory=dict)  # Witness_* -> searched trace that did not count
+    steps: dict[str, int] = field(default_factory=dict)  # action name as Quint records it -> steps compared
+    replayed: set[str] = field(default_factory=set)      # the model's actions that replayed those steps
+    examples: list[str] = field(default_factory=list)    # Example_* compared
 
     def unexercised(self) -> list[Finding]:
         # Witness_* only shows the spec can reach a path; the generated traces may still never take it,
@@ -225,6 +234,11 @@ def stateful_findings(spec: Path, mod: Module, adapter: Adapter, traces: list[Pa
             result.unstable.append(Finding("nondeterministic", name, "the mismatch did not reproduce while shrinking"))
             continue
         result.checked += 1
+        for s in steps:
+            result.steps[s.action] = result.steps.get(s.action, 0) + 1
+            result.replayed.add(target(mod, s))
+        if name.startswith("Example_"):
+            result.examples.append(name)
         for w in probes:
             result.reached[w] += any(p[w] is True for p in full.probes)
         if cx is not None and _key(cx) not in seen:

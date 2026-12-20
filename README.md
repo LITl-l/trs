@@ -5,6 +5,7 @@ TRS (テスト要求仕様) — 人が所有する振る舞い仕様を検査し
 - **設計の検査** (`trs check`, `trs matrix`): 仕様そのものに未定義・重複・空虚な AC・規則違反・不変条件違反・到達しない witness がないか。具体例が成り立ち、誤答が拒否されるか。`trs conform` が状態を持つ流れを再生できるか (下の「ステップと action の対応」)
 - **仕様の押さえ具合** (`trs mutate`): AC の答え・条件・状態の更新を 1 か所ずつ変えて、どの検査も気づかない部分を報告する (下の「仕様のミューテーション」)
 - **適合の検査** (`trs conform`, `trs replay`): 実装が仕様どおりに振る舞うか (下の「実装との照合」) — 決定事項は [`docs/adr/`](docs/adr/)
+- **保証の範囲** (`trs report`): `check` と `conform` の結果を、仕様で確かめたこと・実装と照合したこと・前提・対象外の 4 つに分けて示す (下の「結果の報告」)
 - **アダプタを書く手がかり** (`trs adapter describe`, `trs adapter init`): 仕様ごとのやり取りの型 (JSON Schema) と、型付きの Python の雛形
 
 ## はじめ方
@@ -94,15 +95,38 @@ survived: 3 (no static checks and examples noticed)
 - survivor は、その部分が変わっても気づく検査がない、ということである。具体例・誤答・規則・不変条件を足す場所の候補になる。わざと決めていない部分なら、そのままでよい。
 - 報告なので、survivor があっても終了コードは `0` (仕様か道具のエラーは `2`)。`quint compile` が通らないミュータントは数えるが調べない。
 
+## 結果の報告 (`trs report`)
+
+`check` と `conform` が何を確かめ、何を前提にし、何を見ていないかを、1 つの Markdown にまとめる ([ADR 0016](docs/adr/0016-report.md))。
+
+```sh
+trs check   spec/Settings.qnt --json check.json
+trs conform spec/Settings.qnt --adapter "python3 adapter.py" --json conform.json
+trs report  spec/Settings.qnt --check check.json --conform conform.json
+```
+
+| 区分 | 中身 (例) |
+|---|---|
+| Findings | 両方の指摘。指摘のある項目は、下の 2 つに載せない |
+| Checked on the spec (`trs check`) | 決定表の漏れ・重なりがないこと、成り立つ規則、N ステップ以内で成り立つ `Inv_*`、届く `Witness_*`、成り立つ具体例、拒否される誤答 |
+| Compared with the implementation (`trs conform`) | 実装が全入力で `decide` と同じ答えを返すこと、比べた実行の数と観測した変数、送ったステップの数、実装で成り立った `Witness_*` |
+| Assumed | 入力は `ALL_INPUTS` のもの (その docstring も載せる)、`Inv_*` は N ステップまで、流れは乱択のトレースと具体例だけ、アダプタの写像は正しい、など |
+| Not covered | `@observe` のない状態変数、どのステップも通らなかった引数つきの action、`--no-verify` で飛ばした `Inv_*` / `Witness_*`、記録のない側 (実装や仕様) |
+
+- `--json FILE` は、`check` / `conform` のふだんの出力と終了コードを変えずに、調べたことと指摘を書く。
+- 記録には仕様の SHA-256 が入る。仕様を変えたあとの記録は読まない (終了コード 2)。
+- `report` は報告なので終了コード `0`。片方の記録だけでもよい (ないほうは Not covered に載る)。
+
 ## オプション
 
 | オプション | 対象 | 意味 |
 |---|---|---|
-| `--main NAME` | `check` / `matrix` / `conform` / `replay` / `mutate` / `adapter describe` / `adapter init` | 読むモジュール。既定はファイル名の stem。仕様内に存在する名前でなければならない (無ければ終了コード 2) |
+| `--main NAME` | `check` / `matrix` / `conform` / `replay` / `mutate` / `report` / `adapter describe` / `adapter init` | 読むモジュール。既定はファイル名の stem。仕様内に存在する名前でなければならない (無ければ終了コード 2) |
 | `--max-steps N` | `check` / `conform` / `mutate` | `check` と `mutate --verify`: `Inv_*` と `Witness_*` は N ステップまでしか検査しない (既定 10)。それより深い違反や到達は見えない。`conform`: 1 トレースの最大ステップ数 (既定 10) |
 | `--no-verify` | `check` | Apalache を使う検査 (`Inv_*` / `Witness_*`) を飛ばす |
 | `--verify` | `mutate` | survivor を `Inv_*` と `Witness_*` でも調べる (Apalache。1 つずつ) |
 | `--jobs N` | `mutate` | 同時に調べるミュータントの数 (既定 4) |
+| `--json FILE` | `check` / `conform` | 調べたことと指摘を `trs report` 用に書く |
 | `--max-refs N` | `matrix` | 1 行が参照する列がこの数を超えると警告する (既定 4) |
 
 ## 実装との照合 (`trs conform`)
@@ -266,7 +290,7 @@ ty check adapter.py
 
 [`examples/ci/github-actions.yml`](examples/ci/github-actions.yml) を `.github/workflows/` に置き、`SPEC`、`ADAPTER`、`IMPL` を書き換える。
 
-- 毎回の PR: `trs check` と `trs conform` (サンドボックスと決定性の確認は既定で有効)。アダプタが `trs adapter init` の Python なら、その前に `ty check` (`ADAPTER_SRC`)。不一致があれば、縮めた反例を artifact として保存する。
+- 毎回の PR: `trs check` と `trs conform` (サンドボックスと決定性の確認は既定で有効)。アダプタが `trs adapter init` の Python なら、その前に `ty check` (`ADAPTER_SRC`)。不一致があれば、縮めた反例を artifact として保存する。最後に `trs report` を、失敗したときも含めて、実行の Summary に書く。
 - 手動実行 (`workflow_dispatch`) のときだけ、universalmutator で実装を変異させ、変異体ごとに `trs conform` を走らせる。変異体が残れば、照合が弱いところがある。universalmutator は trs の flake にある (`nix shell github:LITl-l/trs#universalmutator`)。
 
 ## 開発

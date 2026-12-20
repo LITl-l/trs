@@ -1,10 +1,11 @@
 """Replay steps on the model through the Quint REPL and project the observed state."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from trs.errors import QuintError
+from trs.jsondata import Json
 from trs.quint.ir import Module
 from trs.quint.itf import Step
 from trs.quint.repl import evaluate
@@ -29,6 +30,31 @@ def actions(mod: Module) -> dict[str, list[str]]:
     return {name: d.params()
             for name, d in mod.defs.items()
             if d.qualifier == "action" and "::" not in name}  # q::init etc. are generated
+
+
+def reached_actions(mod: Module, roots: Iterable[str]) -> set[str]:
+    """`roots` and every action they call, directly or through other actions."""
+    known = actions(mod)
+    found: set[str] = set()
+    todo = list(roots)
+    while todo:
+        name = todo.pop()
+        if name in found or name not in mod.defs:
+            continue
+        found.add(name)
+
+        def walk(node: Json) -> None:
+            if isinstance(node, list):
+                for n in node:
+                    walk(n)
+            elif isinstance(node, dict):
+                ref = node.get("opcode") if node.get("kind") == "app" else node.get("name")
+                if isinstance(ref, str) and ref in known:
+                    todo.append(ref)
+                for v in node.values():
+                    walk(v)
+        walk(mod.defs[name].node.get("expr"))
+    return found
 
 
 def target(mod: Module, step: Step) -> str:

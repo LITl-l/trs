@@ -11,9 +11,9 @@ from pathlib import Path
 
 from trs import __version__
 from trs.adapter import Adapter, AdapterError
-from trs.check import Finding, dynamic_findings, replay_findings, static_findings
-from trs.conform import (Unreproducible, check_trace, has_stateful, has_stateless, search_unreached, stateful_findings,
-                         stateless_findings)
+from trs.check import Finding, dynamic_check, replay_findings, static_check
+from trs.conform import (StatefulResult, Unreproducible, check_trace, has_stateful, has_stateless, search_unreached,
+                         stateful_findings, stateless_check)
 from trs.describe import describe
 from trs.errors import QuintError
 from trs.examples import example_findings, example_traces
@@ -22,7 +22,10 @@ from trs.quint.ir import Module, load_ir, module_of
 from trs.quint.itf import generate_traces, load_steps, write_trace
 from trs.sandbox import usable, wrap
 from trs.mutate import mutate
+from trs.report import check_record, conform_record, load_record, render, write_record
 from trs.scaffold import scaffold
+
+REPLAY_TRACES = 20  # traces `check` replays on the model (replay_findings' default)
 
 
 def _report(found: list[Finding], noun: str) -> int:
@@ -33,9 +36,11 @@ def _report(found: list[Finding], noun: str) -> int:
 
 
 def _adapter_cmd(args: argparse.Namespace, hide_dirs: Sequence[Path] = (), hide_files: Sequence[Path] = ()) -> list[str]:
+    """The adapter's command line, in bubblewrap unless it is off; `args.sandbox` says which ("bubblewrap" / "off")."""
     cmd = shlex.split(args.adapter)
     if not cmd:
         raise AdapterError("empty adapter command")
+    args.sandbox = "off"
     if args.no_sandbox:
         print("sandbox: off (--no-sandbox)")
         return cmd
@@ -50,6 +55,7 @@ def _adapter_cmd(args: argparse.Namespace, hide_dirs: Sequence[Path] = (), hide_
     if shutil.which(cmd[0]) is None:  # under bwrap a missing program is only an opaque exit 1
         raise AdapterError(f"cannot start adapter {cmd!r}: {cmd[0]!r} not found or not executable")
     print("sandbox: bubblewrap")
+    args.sandbox = "bubblewrap"
     return wrap(bwrap, cmd, args.spec, hide_dirs, hide_files)
 
 
@@ -64,11 +70,14 @@ def _conform(args: argparse.Namespace, mod: Module) -> int:
             raise ValueError("--record must not contain the working directory (the sandbox hides it from the adapter)")
         args.record.mkdir(parents=True, exist_ok=True)  # must exist before the sandbox hides it
     found: list[Finding] = []
+    inputs: int | None = None
+    result: StatefulResult | None = None
     with tempfile.TemporaryDirectory(prefix="trs-") as tmp:
         hide = [Path(tmp), *([args.record] if args.record else [])]
         with Adapter(_adapter_cmd(args, hide), args.adapter_timeout) as adapter:
             if has_stateless(mod):
-                found += stateless_findings(args.spec, mod, adapter)
+                stateless, inputs = stateless_check(args.spec, mod, adapter)
+                found += stateless
             else:
                 print("stateless: skipped (no decide / ALL_INPUTS)")
             if has_stateful(mod):
@@ -101,6 +110,10 @@ def _conform(args: argparse.Namespace, mod: Module) -> int:
                         print(f"recorded: {path}")
             else:
                 print("stateful: skipped (no state variable tagged @observe)")
+    if args.json:
+        write_record(args.json, conform_record(
+            args.spec, mod, found, traces=args.traces, max_steps=args.max_steps, seed=seed,
+            search_samples=args.search_samples, sandbox=args.sandbox, inputs=inputs, result=result))
     return _report(found, "finding(s)")
 
 
@@ -158,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--main", help="module name (default: file stem)")
     check.add_argument("--max-steps", type=int, default=10)
     check.add_argument("--no-verify", action="store_true", help="skip Apalache (invariants and witnesses)")
+    check.add_argument("--json", type=Path, help="also write what was checked and found, for `trs report`")
 
     matrix = sub.add_parser("matrix", help="print the design matrix and its warnings")
     matrix.add_argument("spec", type=Path)
@@ -178,6 +192,7 @@ def main(argv: list[str] | None = None) -> int:
                          help="seconds to wait for each adapter reply (default 10)")
     conform.add_argument("--no-sandbox", action="store_true",
                          help="run the adapter without bubblewrap (it can then read the spec and records)")
+    conform.add_argument("--json", type=Path, help="also write what was compared and found, for `trs report`")
 
     replay = sub.add_parser("replay", help="replay one ITF trace on the adapter (shrinks a mismatch)")
     replay.add_argument("spec", type=Path)
@@ -196,6 +211,13 @@ def main(argv: list[str] | None = None) -> int:
     mut.add_argument("--verify", action="store_true",
                      help="check the survivors with Inv_* and Witness_* too (Apalache; slow)")
     mut.add_argument("--max-steps", type=int, default=10, help="with --verify: Apalache's maximum steps")
+
+    rep = sub.add_parser("report", help="say what check and conform established: checked, compared, assumed, "
+                                        "not covered (Markdown; exits 0)")
+    rep.add_argument("spec", type=Path)
+    rep.add_argument("--main", help="module name (default: file stem)")
+    rep.add_argument("--check", type=Path, help="the record `trs check --json` wrote")
+    rep.add_argument("--conform", type=Path, help="the record `trs conform --json` wrote")
 
     adapter = sub.add_parser("adapter", help="help writing an adapter for a spec")
     adapter_sub = adapter.add_subparsers(dest="adapter_cmd", required=True)
@@ -230,16 +252,27 @@ def main(argv: list[str] | None = None) -> int:
             return _replay(args, mod)
         if args.cmd == "mutate":
             return _mutate(args, mod)
+        if args.cmd == "report":
+            check_rec = load_record(args.check, "check", args.spec, mod) if args.check else None
+            conform_rec = load_record(args.conform, "conform", args.spec, mod) if args.conform else None
+            sys.stdout.write(render(args.spec, mod, check_rec, conform_rec))
+            return 0
         if args.cmd == "adapter" and args.adapter_cmd == "init":
             return _init(args, mod)
         if args.cmd == "adapter":
             schema = describe(args.spec, mod, args.traces, args.max_steps, args.seed)
             print(json.dumps(schema, ensure_ascii=False, indent=2))
             return 0
-        found = (static_findings(args.spec, mod) + replay_findings(args.spec, mod, max_steps=args.max_steps)
-                 + example_findings(args.spec, mod))
+        found, facts = static_check(args.spec, mod)
+        found += (replay_findings(args.spec, mod, REPLAY_TRACES, max_steps=args.max_steps)
+                  + example_findings(args.spec, mod))
+        reach = None
         if not args.no_verify:
-            found += dynamic_findings(args.spec, mod, max_steps=args.max_steps)
+            dynamic, reach = dynamic_check(args.spec, mod, max_steps=args.max_steps)
+            found += dynamic
+        if args.json:
+            write_record(args.json, check_record(args.spec, mod, found, facts, max_steps=args.max_steps,
+                                                 verify=not args.no_verify, reach=reach, replay_traces=REPLAY_TRACES))
         return _report(found, "finding(s)")
     except (QuintError, AdapterError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
         print(f"trs: {e}", file=sys.stderr)
