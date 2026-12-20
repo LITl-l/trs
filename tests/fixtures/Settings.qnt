@@ -173,4 +173,12 @@ module Settings {
   // ---------- witness: AC が到達可能であることの証拠 ----------
   /// @ac UC-01/AC-代替準正常-001 失敗のあと再保存して保存に至る
   val Witness_RetrySaved: bool = hadError and saved
+
+  // ---------- 具体例 (人が所有): 手順と答え ----------
+  /// UC-01/AC-代替準正常-001 通信の失敗のあと再保存すると、保存される
+  run Example_RetrySaves =
+    initWith(Editor, Change).then(edit).then(save).then(respond(NetFail)).then(retry).then(respond(NetOk))
+      .expect(saved and ui == Done)
+  /// 誤答: 閲覧者でも保存される (R-01)
+  run Twin_ViewerSaves = initWith(Viewer, Change).then(edit).then(save).then(respond(NetOk)).expect(saved)
 }

@@ -2,7 +2,7 @@
 
 TRS (テスト要求仕様) — 人が所有する振る舞い仕様を検査し、実装がその仕様に沿っているかを確かめるツール。
 
-- **設計の検査** (`trs check`, `trs matrix`): 仕様そのものに未定義・重複・空虚な AC・規則違反・不変条件違反・到達しない witness がないか。`trs conform` が状態を持つ流れを再生できるか (下の「ステップと action の対応」)
+- **設計の検査** (`trs check`, `trs matrix`): 仕様そのものに未定義・重複・空虚な AC・規則違反・不変条件違反・到達しない witness がないか。具体例が成り立ち、誤答が拒否されるか。`trs conform` が状態を持つ流れを再生できるか (下の「ステップと action の対応」)
 - **適合の検査** (`trs conform`, `trs replay`): 実装が仕様どおりに振る舞うか (下の「実装との照合」) — 決定事項は [`docs/adr/`](docs/adr/)
 - **アダプタを書く手がかり** (`trs adapter describe`, `trs adapter init`): 仕様ごとのやり取りの型 (JSON Schema) と、型付きの Python の雛形
 
@@ -28,6 +28,8 @@ trs は Quint のモジュールを、次の名前で読む。
 | `pure val` + docstring `@rule R-xx` | 静的な規則 (真であること) |
 | `Inv_*` | 不変条件 (`quint verify` で成り立つこと) |
 | `Witness_*` | AC の到達可能性 (`not(Witness_*)` に反例があること) |
+| `run Example_*` | 具体例: action の呼び出しを `then` でつないだ手順と、その答え (`.expect(...)`)。`check` で仕様に照らし、`conform` で毎回実装に流す |
+| `run Twin_*` | 誤答: 手順と、わざと誤った答え。仕様が `expect` で拒否すること |
 | docstring `@coverage all` (因子の型) | 網羅のためだけに置く因子。`trs matrix` の警告を止める |
 | `decide(i: Input)` | 状態を持たない振る舞いのオラクル (`trs conform` が全入力で評価する) |
 | docstring `@observe` (`var`) | `trs conform` が実装の観測と比べる状態変数 |
@@ -47,6 +49,27 @@ action step = true
 
 - `false` が違反になること (canary)。成り立てば、検査器が不変条件を評価していないので終了コード 2。`init` に状態が 1 つもなければ `[deadlock] init` を報告する (どの `Inv_*` も調べる状態がないまま成り立つため)。
 - `true` が成り立つこと。`--max-steps` の長さの経路が 1 本もなければ (すべての経路が途中で止まれば) `[deadlock] step: no path takes 10 steps: every one stops after 3, ...` を報告し、`Inv_*` と `Witness_*` の指摘の「N ステップ以内」を実際に調べた長さにする。終わりのある流れなら、`--max-steps` を短くするか、終わった状態で足踏みする遷移を `step` に足す。
+
+### 具体例と誤答 (`run Example_*` / `run Twin_*`)
+
+乱択のトレースは、手順の順序に依存する経路をめったに通らない (検証用プロジェクトでは、取り消した枠を再予約できないバグを 20 本のうち 1 本でしか見つけなかった)。人が決めた手順は、具体例として仕様に書く ([ADR 0014](docs/adr/0014-examples-and-twins.md))。
+
+```quint
+/// UC-01/AC-代替準正常-001 通信の失敗のあと再保存すると、保存される
+run Example_RetrySaves =
+  initWith(Editor, Change).then(edit).then(save).then(respond(NetFail)).then(retry).then(respond(NetOk))
+    .expect(saved and ui == Done)
+/// 誤答: 閲覧者でも保存される (R-01)
+run Twin_ViewerSaves = initWith(Viewer, Change).then(edit).then(save).then(respond(NetOk)).expect(saved)
+```
+
+- 手順は、モジュールの action の呼び出しを `then` でつなぐ。引数は定数にする。`init` や `step` のように自分で値を選ぶ (`nondet` を含む) action は呼べないので、値を引数で受け取る action (`initWith`) を呼ぶ。
+- `Example_*` は、最後の呼び出しを `.fail()` で包んでよい (その action は実行できない、という例)。`Twin_*` は、最後を `.expect(誤った答え)` にする。
+- `trs check` (Apalache なし、`--no-verify` でも行う):
+  - `[example] Example_X: step 2 save is not enabled` / `its expect does not hold after 6 steps`
+  - `[twin] Twin_X: the spec accepts this wrong answer` — 仕様がその答えを決めていない
+  - `[twin] Twin_X: step 2 save is not enabled: ...` — `expect` の前で止まる誤答は、拒否したことにならない
+- `trs conform`: `Example_*` の手順を、生成したトレースのあとに毎回アダプタへ送り、ステップごとに比べる (決定性の確認と縮小も同じ)。action の名前は、Quint がトレースに記録する名前で送る (`initWith(Editor, Change)` は `init` として届く)。
 
 ## オプション
 
@@ -68,13 +91,14 @@ trs replay  spec/Settings.qnt out/mismatch-1.itf.json --adapter "python3 adapter
 - **状態を持つ流れ:** `/// @observe` を付けた `var` があれば、`quint run --mbt` でトレースを生成する。各ステップをアダプタに `step` として送り、ステップごとに観測を比べる。
   - 不一致は、モデルが受け付け、かつ不一致のままのステップ列まで縮める。どの 1 ステップを除いても一致するか、モデルが受け付けなくなる長さで止まる (先頭のステップは残す)。
   - `--record` を付けると、縮めたものを ITF で保存する。`trs replay` で再生できる。保存先ディレクトリの `mismatch-N.itf.json` は上書きされる。
-  - **到達の確認:** `Witness_*` ごとに、それが成り立った状態を含むトレースの数を `coverage: Witness_X 3/20 traces` と表示する。乱択のトレースがその経路を一度も通らなければ、一致はその経路について何も示さないからである。
+  - **到達の確認:** `Witness_*` ごとに、それが成り立った状態を含むトレースの数を `coverage: Witness_X 3/20 traces` と表示する (具体例も 1 本として数える)。乱択のトレースがその経路を一度も通らなければ、一致はその経路について何も示さないからである。
   - **到達するトレースの探索:** 0 本の `Witness_*` があれば、モデルだけで `quint run --mbt --invariant 'not(Witness_X)'` を走らせ、それが成り立つ状態で終わるトレースを探す (`--search-samples` 回まで。アダプタは呼ばない)。見つかったトレースは、ほかのトレースと同じく決定性を確かめ、比べ、縮める。数に入れるのは、モデルで再生して `Witness_X` が成り立ったときだけで、Quint の報告は信用しない。
     - 見つかれば `search: Witness_X reached by a 7-step trace, compared as search-Witness_X.itf.json` と表示する。
     - 見つからなければ `search: Witness_X not reached in 10000 model samples` と表示し、`unexercised` として報告する (終了コード 1)。`--max-steps` か `--search-samples` を増やす。
     - 見つかったトレースが非決定性で比べられなかったときも、`unexercised` のままにする。
     - トレースは乱択で探すので、到達できる経路でも見つからないことがある。探したトレースは縮めないので、余分なステップを含むことがある。
   - 状態を持たない入力には、この確認はない。全入力を流すので、通らない入力がない。
+- **具体例:** 仕様に `run Example_*` があれば、生成したトレースのあとにその手順も比べる (`examples: Example_X (compared after the generated traces)`)。乱択に頼らず、人が決めた手順を毎回流す (上の「具体例と誤答」)。
 - **決定性の確認:** アダプタには同じことを 2 回尋ねる。状態を持たない入力は 2 回目を逆の順で送る。トレースは `reset` を挟んで 2 回再生する。観測が違えば `nondeterministic` として報告する (終了コード 1)。そのトレースは縮めない。
 - `seed:` が最初に表示される。`--seed` に渡すと、同じトレースを再現できる。
 - 終了コード: 0 = 一致、1 = 不一致・非決定性・通らない witness のどれかあり、2 = ツール・入力・アダプタのエラー。
