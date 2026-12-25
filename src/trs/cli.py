@@ -23,6 +23,7 @@ from trs.quint.itf import generate_traces, load_steps, write_trace
 from trs.sandbox import usable, wrap
 from trs.mutate import mutate
 from trs.scaffold import scaffold
+from trs.unchecked import unchecked_findings
 
 
 def _report(found: list[Finding], noun: str) -> int:
@@ -237,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(schema, ensure_ascii=False, indent=2))
             return 0
         found = (static_findings(args.spec, mod) + replay_findings(args.spec, mod, max_steps=args.max_steps)
-                 + example_findings(args.spec, mod))
+                 + example_findings(args.spec, mod) + unchecked_findings(mod))
         if not args.no_verify:
             found += dynamic_findings(args.spec, mod, max_steps=args.max_steps)
         return _report(found, "finding(s)")

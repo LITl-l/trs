@@ -136,6 +136,12 @@ def _walk(node: Json) -> Iterator[JsonObject]:
             yield from _walk(v)
 
 
+def names(node: Json) -> set[str]:
+    """Every definition, variable, parameter and operator the expressions in `node` mention."""
+    return {text(n, "opcode") if n.get("kind") == "app" else text(n, "name")
+            for n in _walk(node) if n.get("kind") in ("app", "name")}
+
+
 def refs(mod: Module, node: Json, memo: dict[str, frozenset[str]] | None = None,
          _stack: set[str] | None = None) -> frozenset[str]:
     memo = {} if memo is None else memo

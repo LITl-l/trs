@@ -46,6 +46,14 @@ action step = true
 
 `acId` は `str` を返す。`@rule` の docstring は規則 ID から始める (`/// @rule R-01 ...`)。
 
+trs は検査をこの名前とタグで見つけるので、名前がずれた定義は検査にならない。`trs check` は、検査に見えるのにどの検査も読まない定義を `[unchecked]` として報告する (終了コード 1。`--no-verify` でも行う。[ADR 0017](docs/adr/0017-unchecked-definitions.md))。
+
+| 報告するもの | 直し方 |
+|---|---|
+| 真偽値の `val` / `pure val` で、`Inv_*` でも `Witness_*` でも規則でもなく、ほかのどの定義も使わないもの (`inv_X`、`InvX` など) | 名前を規約に揃える、`pure val` に `@rule` を付ける、または消す |
+| `@rule` を付けた、`pure val` でも `Inv_*` / `Witness_*` でもない定義 | `pure val` にする。状態を見る条件は `Inv_*` にする |
+| `Example_*` でも `Twin_*` でもなく、ほかのどの定義も使わない `run` | 名前を規約に揃える。`quint test` で自分で走らせるものは、名前を `Test` で終える (Quint の既定) |
+
 `Inv_*` と `Witness_*` の検査の前に、trs は 2 つの不変条件を流し、結果が意味を持つことを確かめる ([ADR 0013](docs/adr/0013-check-canaries.md))。
 
 - `false` が違反になること (canary)。成り立てば、検査器が不変条件を評価していないので終了コード 2。`init` に状態が 1 つもなければ `[deadlock] init` を報告する (どの `Inv_*` も調べる状態がないまま成り立つため)。
